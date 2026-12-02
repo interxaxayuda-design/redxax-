@@ -2060,6 +2060,7 @@ ${currentMessage.text}
             userIcon={logo}
             onBack={() => setStep('upload')}
             onBeforeSend={() => deductGems(25, 'ideas:chat')}
+            gems={gems}
           />
         )}
 

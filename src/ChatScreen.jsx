@@ -1,4 +1,7 @@
-import { ArrowLeft, ArrowUp, Check, Copy, Gem, Mic, RotateCcw, Square } from 'lucide-react';
+import {
+  AlertCircle, ArrowLeft, ArrowRight, ArrowUp, ArrowUpRight, Building2, Check, Copy, Gem, Mic,
+  RotateCcw, ShoppingBag, Sparkles, Square, SquarePen, UtensilsCrossed,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { runIdeaPipeline } from './ideaPipeline.js';
@@ -211,90 +214,201 @@ function useDictation(onText) {
   return { supported: Boolean(SpeechRecognitionAPI), listening, voiceError, start, stop };
 }
 
-// ── Estilos (réplica exacta del diseño del artifact, con la paleta de la app) ──
+// ── Estilos ──────────────────────────────────────────────────
+// Mismo lenguaje visual que App.jsx (fondo ambiental, vidrio, esmeralda, Geist).
 // Todo va con prefijo "vx-" y dentro de .vx para no chocar con el CSS ni con Tailwind del resto de la app.
 const CSS = `
-.vx{--bg:#000;--card:#111111;--bubble:#1a1a1a;--ink:#f2f2f2;--mut:#8c8c8c;--line:rgba(255,255,255,.07);--ok:#34d399;--warn:#fbbf24;--bad:#f87171;
-position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;height:100dvh;padding-top:env(safe-area-inset-top,0px);
-background:var(--bg);color:var(--ink);line-height:1.6}
+.vx{--bg:#020203;--card:rgba(255,255,255,.03);--card-2:rgba(255,255,255,.055);--ink:#f4f4f5;--mut:#a1a1aa;--dim:#71717a;--faint:#52525b;
+--line:rgba(255,255,255,.07);--line-2:rgba(255,255,255,.12);--ok:#34d399;--em:#10b981;--warn:#fbbf24;--bad:#f87171;--ease:cubic-bezier(.22,1,.36,1);
+position:fixed;inset:0;z-index:90;display:flex;flex-direction:column;height:100dvh;
+background:var(--bg);color:var(--ink);line-height:1.6;overflow:hidden;
+font-family:'Geist','Inter',ui-sans-serif,system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;letter-spacing:-.011em;
+-webkit-font-smoothing:antialiased;-webkit-tap-highlight-color:transparent}
 .vx *,.vx *::before,.vx *::after{box-sizing:border-box}
 .vx button{font:inherit;color:inherit;cursor:pointer}
-.vx-hd{display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:1px solid var(--line)}
-.vx-back{flex:none;width:36px;height:36px;border:0;background:none;border-radius:50%;display:grid;place-items:center;color:var(--mut)}
-.vx-back:hover{background:var(--card);color:var(--ink)}
-.vx-tabs{display:inline-flex;min-width:0;flex:1;max-width:280px;background:var(--card);border-radius:999px;padding:2px}
-.vx-tabs button{flex:1;border:0;background:none;border-radius:999px;padding:6px 12px;font-size:13px;font-weight:500;color:var(--mut)}
-.vx-tabs button[aria-selected="true"]{background:var(--bubble);color:var(--ink)}
-.vx-right{margin-left:auto;display:flex;align-items:center;gap:4px}
-.vx-reset{border:0;background:none;color:var(--mut);font-size:13px;padding:6px 10px;border-radius:999px}
-.vx-reset:hover{background:var(--card)}
-.vx-gems{display:flex;align-items:center;gap:6px;background:var(--card);border-radius:999px;padding:5px 12px;font-size:13px}
-.vx-list{flex:1;overflow-y:auto;padding:24px 16px}
-.vx-list::-webkit-scrollbar{width:6px}.vx-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.12);border-radius:10px}
-.vx-col{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:26px;min-height:100%}
-.vx-in{animation:vx-in .5s cubic-bezier(.22,1,.36,1) both;animation-delay:calc(min(var(--i,0),12)*70ms)}
-@keyframes vx-in{from{opacity:0;transform:translateY(12px)}to{opacity:1;transform:none}}
-.vx-empty{margin:auto;text-align:center;padding:24px 0}
-.vx-logo{width:68px;height:68px;border-radius:20px;background:var(--card);border:1px solid var(--line);display:grid;place-items:center;font-size:28px;font-weight:700;margin:0 auto 22px;overflow:hidden}
-.vx-logo img{width:40px;height:40px;object-fit:contain}
-.vx-h2{font-size:27px;margin:0;letter-spacing:-.02em;line-height:1.2;font-weight:700}
-.vx-empty p{color:var(--mut);margin:8px auto 0;max-width:380px;font-size:16px}
-.vx-sug{list-style:none;margin:30px auto 0;padding:0;max-width:430px;background:var(--card);border-radius:16px;overflow:hidden;text-align:left;border:1px solid var(--line)}
-.vx-sug li+li{border-top:1px solid var(--line)}
-.vx-sug button{display:block;width:100%;background:none;border:0;text-align:left;padding:13px 16px}
-.vx-sug button:hover{background:var(--bubble)}
-.vx-sug b{display:block;font-size:14px;font-weight:600}
-.vx-sug span{font-size:13px;color:var(--mut)}
-.vx-u{align-self:flex-end;max-width:85%;background:var(--bubble);padding:10px 16px;border-radius:22px;white-space:pre-wrap;font-size:16px}
+.vx-mono{font-family:'Geist Mono',ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;letter-spacing:.02em}
+.vx-num{font-variant-numeric:tabular-nums}
+
+/* Fondo */
+.vx-amb{position:absolute;inset:0;pointer-events:none;z-index:0;overflow:hidden}
+.vx-amb i{position:absolute;border-radius:50%;filter:blur(80px);will-change:transform}
+.vx-amb i:nth-child(1){width:60vmax;height:60vmax;left:-22vmax;top:-34vmax;background:radial-gradient(circle,rgba(16,185,129,.18),transparent 62%);animation:vx-drift 30s var(--ease) infinite alternate}
+.vx-amb i:nth-child(2){width:46vmax;height:46vmax;right:-20vmax;bottom:-18vmax;background:radial-gradient(circle,rgba(168,85,247,.10),transparent 62%);animation:vx-drift 36s var(--ease) infinite alternate-reverse}
+.vx-amb b{position:absolute;inset:0;background-image:radial-gradient(rgba(255,255,255,.09) 1px,transparent 1px);background-size:22px 22px;
+-webkit-mask-image:radial-gradient(ellipse 70% 45% at 50% 0%,#000 15%,transparent 70%);mask-image:radial-gradient(ellipse 70% 45% at 50% 0%,#000 15%,transparent 70%)}
+@keyframes vx-drift{to{transform:translate3d(7vw,6vh,0) scale(1.06)}}
+
+/* Encabezado flotante */
+.vx-hd{position:relative;z-index:3;padding:max(env(safe-area-inset-top,0px),10px) 10px 0}
+.vx-bar{max-width:860px;margin:0 auto;height:56px;display:flex;align-items:center;gap:6px;padding:0 8px;border-radius:999px;
+background:rgba(10,10,13,.62);border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 50px -20px rgba(0,0,0,.9);
+-webkit-backdrop-filter:blur(28px) saturate(160%);backdrop-filter:blur(28px) saturate(160%)}
+.vx-ib{flex:none;width:40px;height:40px;border:0;background:none;border-radius:50%;display:grid;place-items:center;color:var(--mut);transition:background .2s,color .2s,transform .2s var(--ease)}
+.vx-ib:hover{background:rgba(255,255,255,.07);color:var(--ink)}
+.vx-ib:active{transform:scale(.94)}
+.vx-tabs{position:relative;display:flex;min-width:0;flex:1;max-width:300px;margin:0 auto;background:rgba(255,255,255,.04);border:1px solid var(--line);border-radius:999px;padding:3px}
+.vx-tabs .ind{position:absolute;top:3px;bottom:3px;left:3px;width:calc((100% - 6px)/3);border-radius:999px;
+background:linear-gradient(180deg,rgba(52,211,153,.22),rgba(16,185,129,.10));border:1px solid rgba(52,211,153,.35);box-shadow:0 0 18px -4px rgba(52,211,153,.45),inset 0 1px 0 rgba(255,255,255,.08);
+transition:transform .45s var(--ease)}
+.vx-tabs button{position:relative;z-index:1;flex:1;border:0;background:none;border-radius:999px;height:34px;font-size:13px;font-weight:500;color:var(--dim);transition:color .3s}
+.vx-tabs button[aria-selected="true"]{color:#d1fae5}
+.vx-right{display:flex;align-items:center;gap:6px}
+.vx-gems{display:flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:999px;font-size:13px;font-weight:600;
+background:rgba(16,185,129,.08);border:1px solid rgba(52,211,153,.2);color:#d1fae5}
+
+/* Lista */
+.vx-list{position:relative;z-index:1;flex:1;overflow-y:auto;padding:28px 16px 24px}
+.vx-list::-webkit-scrollbar{width:6px}.vx-list::-webkit-scrollbar-thumb{background:rgba(255,255,255,.1);border-radius:10px}
+.vx-col{max-width:760px;margin:0 auto;display:flex;flex-direction:column;gap:30px;min-height:100%}
+.vx-in{animation:vx-in .8s var(--ease) both;animation-delay:calc(min(var(--i,0),12)*80ms)}
+@keyframes vx-in{from{opacity:0;transform:translateY(14px);filter:blur(8px)}to{opacity:1;transform:none;filter:blur(0)}}
+
+/* Estado vacío */
+.vx-empty{margin:auto;text-align:center;padding:16px 0 8px;width:100%}
+.vx-logo{position:relative;width:76px;height:76px;margin:0 auto 26px}
+.vx-logo::before{content:'';position:absolute;inset:-18px;border-radius:50%;background:rgba(52,211,153,.22);filter:blur(28px)}
+.vx-logo div{position:relative;width:100%;height:100%;border-radius:26px;display:grid;place-items:center;font-size:28px;font-weight:700;
+background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,.02));border:1px solid rgba(255,255,255,.1);box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+.vx-logo img{width:44px;height:44px;object-fit:contain}
+.vx-eye{display:inline-flex;align-items:center;gap:8px;height:28px;padding:0 12px 0 6px;border-radius:999px;border:1px solid var(--line-2);background:rgba(255,255,255,.03);font-size:12px;color:var(--mut);margin-bottom:18px}
+.vx-eye span{height:18px;padding:0 8px;border-radius:999px;display:grid;place-items:center;background:rgba(251,191,36,.14);color:#fcd34d;font-size:9.5px;text-transform:uppercase;letter-spacing:.14em}
+.vx-h2{font-size:clamp(28px,6vw,44px);margin:0;letter-spacing:-.045em;line-height:1.05;font-weight:600}
+.vx-h2 .g{background:linear-gradient(180deg,#fff 30%,rgba(255,255,255,.55));-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.vx-h2 .e{background:linear-gradient(180deg,#a7f3d0,#34d399 45%,#059669);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.vx-empty>p{color:var(--dim);margin:14px auto 0;max-width:400px;font-size:15.5px;line-height:1.55}
+.vx-sug{list-style:none;margin:34px auto 0;padding:0;display:grid;grid-template-columns:repeat(3,1fr);gap:10px;text-align:left}
+@media (max-width:640px){.vx-sug{grid-template-columns:1fr;max-width:440px}}
+.vx-sug button{position:relative;display:flex;flex-direction:column;gap:14px;width:100%;height:100%;padding:16px;border-radius:22px;overflow:hidden;isolation:isolate;
+background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.05);
+transition:border-color .3s,transform .3s var(--ease)}
+.vx-sug button::after{content:'';position:absolute;inset:0;z-index:-1;border-radius:inherit;opacity:0;transition:opacity .5s var(--ease);
+background:radial-gradient(300px circle at var(--mx,50%) var(--my,0%),rgba(52,211,153,.12),transparent 50%)}
+.vx-sug button:hover{border-color:var(--line-2)}
+.vx-sug button:hover::after{opacity:1}
+.vx-sug button:active{transform:scale(.985)}
+@media (max-width:640px){.vx-sug button{flex-direction:row;align-items:center}}
+.vx-sug .ic{width:38px;height:38px;flex:none;border-radius:13px;display:grid;place-items:center;background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.2);color:#6ee7b7}
+.vx-sug .tx{flex:1;min-width:0}
+.vx-sug b{display:block;font-size:14px;font-weight:600;color:var(--ink)}
+.vx-sug span{display:block;font-size:12.5px;color:var(--dim);margin-top:2px;line-height:1.4}
+.vx-sug .ar{position:absolute;top:14px;right:14px;color:var(--faint);transition:color .3s,transform .3s var(--ease)}
+.vx-sug button:hover .ar{color:#6ee7b7;transform:translate(2px,-2px)}
+@media (max-width:640px){.vx-sug .ar{position:static}}
+
+/* Mensajes */
+.vx-u{align-self:flex-end;max-width:82%;padding:11px 17px;border-radius:22px 22px 6px 22px;white-space:pre-wrap;font-size:15.5px;line-height:1.55;
+background:linear-gradient(180deg,rgba(16,185,129,.16),rgba(16,185,129,.08));border:1px solid rgba(52,211,153,.18);color:#ecfdf5}
 .vx-b{display:flex;gap:12px;align-items:flex-start}
-.vx-av{flex:none;margin-top:4px;width:28px;height:28px;border-radius:50%;border:1px solid var(--line);display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--mut);overflow:hidden}
-.vx-av img{width:16px;height:16px;object-fit:contain}
-.vx-bc{min-width:0;flex:1;font-size:16px}
-.vx-err{color:var(--bad);margin:4px 0 0}
-.vx-txt{margin:4px 0 0;white-space:pre-wrap}
-.vx-dots{display:flex;gap:10px;align-items:center;color:var(--mut);font-size:13px;padding-top:6px}
-.vx-dots i{width:6px;height:6px;border-radius:50%;background:var(--mut);animation:vx-d 1.2s infinite}
-.vx-dots i:nth-child(2){animation-delay:.16s}.vx-dots i:nth-child(3){animation-delay:.32s}
-@keyframes vx-d{0%,80%,100%{opacity:.25;transform:scale(.8)}40%{opacity:1;transform:none}}
-.vx-think{margin:0;padding-top:6px;color:var(--mut);font-size:13px;line-height:1.6;white-space:pre-wrap}
-.vx-plan{display:flex;flex-direction:column;gap:14px;font-size:16px}
-.vx-plan h3{font-size:20px;line-height:1.3;margin:0;letter-spacing:-.01em;font-weight:700}
-.vx-card{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
-.vx-ch{display:flex;justify-content:space-between;gap:10px;padding:9px 16px;border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
-.vx-ch span{font-weight:400;font-size:12px;color:var(--mut);text-align:right}
-.vx-pad{padding:14px 16px}
-.vx-vt{display:flex;justify-content:space-between;align-items:center;font-weight:600;font-size:14px}
-.vx-bars{display:flex;gap:4px}.vx-bars i{width:24px;height:6px;border-radius:3px;background:var(--line)}
-.vx-ver p{margin:8px 0 0;color:var(--mut);font-size:14px}
-.vx-mo{display:flex;gap:16px;padding:13px 16px}.vx-mo+.vx-mo{border-top:1px solid var(--line)}
-.vx-mo .n{flex:none;width:56px}.vx-mo .n b{display:block;font-size:14px}.vx-mo .n span{font-size:12px;color:var(--mut)}
-.vx-mo p{margin:0}
-.vx-an div{padding:11px 16px}.vx-an div+div{border-top:1px solid var(--line)}
-.vx-an small{display:block;font-size:12px;color:var(--mut)}
-.vx-an p{margin:2px 0 0;font-size:14px;opacity:.85}
-.vx-fq{color:var(--mut);margin:0}
-.vx-acts{display:flex;gap:8px;flex-wrap:wrap}
-.vx-cp{display:flex;align-items:center;gap:6px;border:1px solid var(--line);background:none;border-radius:999px;padding:7px 14px;font-size:12px;font-weight:500;color:var(--mut)}
-.vx-cp:hover{background:var(--card);color:var(--ink)}
-.vx-dock{padding:4px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom,0px))}
-.vx-box{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;background:var(--bubble);border-radius:28px;padding:8px 8px 8px 20px;border:1px solid var(--line)}
-.vx-box:focus-within{border-color:var(--mut)}
-.vx-box textarea{flex:1;resize:none;border:0;background:none;outline:0;color:var(--ink);font:inherit;font-size:16px;line-height:1.4;padding:9px 0;max-height:160px}
-.vx-box textarea::placeholder{color:var(--mut)}
-.vx-mic{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:none;display:grid;place-items:center;color:var(--mut)}
-.vx-mic:hover{color:var(--ink)}.vx-mic:disabled{opacity:.3;cursor:default}
-.vx-mic.on{background:rgba(248,113,113,.18);color:var(--bad);animation:vx-pulse 1.4s infinite}
-@keyframes vx-pulse{50%{opacity:.55}}
-.vx-send{flex:none;width:40px;height:40px;border-radius:50%;border:0;background:var(--ok);color:#000;display:grid;place-items:center}
-.vx-send:disabled{background:var(--line);color:var(--mut);cursor:default}
-.vx-note{display:flex;justify-content:center;align-items:center;gap:10px;text-align:center;font-size:12px;color:var(--mut);margin:8px 0 0;flex-wrap:wrap}
-.vx-note svg{vertical-align:-2px}
-.vx-limit{max-width:760px;margin:0 auto;background:var(--bubble);border-radius:24px;padding:16px 20px;text-align:center;font-size:14px}
-.vx-limit p{margin:0 0 12px}
-.vx-limit button{display:inline-flex;align-items:center;gap:8px;border:0;border-radius:999px;background:#fff;color:#000;padding:10px 20px;font-size:13px;font-weight:600}
+.vx-av{flex:none;margin-top:2px;width:30px;height:30px;border-radius:10px;border:1px solid var(--line-2);background:rgba(255,255,255,.04);display:grid;place-items:center;font-size:12px;font-weight:600;color:var(--mut);overflow:hidden}
+.vx-av img{width:19px;height:19px;object-fit:contain}
+.vx-bc{min-width:0;flex:1;font-size:15.5px;color:#d4d4d8}
+.vx-err{display:flex;gap:10px;align-items:flex-start;margin:2px 0 0;padding:12px 14px;border-radius:16px;background:rgba(248,113,113,.07);border:1px solid rgba(248,113,113,.2);color:#fecaca;font-size:14.5px}
+.vx-txt{margin:3px 0 0;white-space:pre-wrap;line-height:1.7}
+
+/* Pensando */
+.vx-dots{display:flex;gap:10px;align-items:center;padding-top:6px}
+.vx-dots i{width:3px;border-radius:2px;background:var(--ok);animation:vx-bar 1.1s ease-in-out infinite}
+.vx-dots i:nth-child(1){height:6px}.vx-dots i:nth-child(2){height:11px;animation-delay:.15s}.vx-dots i:nth-child(3){height:6px;animation-delay:.3s}
+.vx-dots .w{display:flex;align-items:center;gap:3px;height:14px}
+@keyframes vx-bar{0%,100%{transform:scaleY(.4);opacity:.4}50%{transform:scaleY(1);opacity:1}}
+.vx-shim{font-size:12.5px;background:linear-gradient(90deg,#52525b 0%,#a1a1aa 40%,#e4e4e7 50%,#a1a1aa 60%,#52525b 100%);background-size:200% auto;
+-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;animation:vx-shim 2.6s linear infinite}
+@keyframes vx-shim{0%{background-position:200% center}100%{background-position:-200% center}}
+.vx-think{margin-top:4px;padding:2px 0 2px 14px;border-left:2px solid rgba(52,211,153,.35)}
+.vx-think header{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.vx-think p{margin:0;color:var(--dim);font-size:13px;line-height:1.65;white-space:pre-wrap;
+-webkit-mask-image:linear-gradient(180deg,transparent,#000 28px);mask-image:linear-gradient(180deg,transparent,#000 28px)}
+
+/* Plan */
+.vx-plan{display:flex;flex-direction:column;gap:12px;font-size:15px}
+.vx-plan h3{font-size:22px;line-height:1.25;margin:2px 0 4px;letter-spacing:-.03em;font-weight:600;color:#fff}
+.vx-card{position:relative;border-radius:20px;overflow:hidden;
+background:linear-gradient(180deg,rgba(255,255,255,.045),rgba(255,255,255,.012));border:1px solid var(--line);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+.vx-ch{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line)}
+.vx-lbl{font-size:10.5px;text-transform:uppercase;letter-spacing:.16em;color:var(--dim)}
+.vx-chip{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;font-size:11.5px;font-weight:500;
+background:rgba(168,85,247,.1);border:1px solid rgba(168,85,247,.22);color:#e9d5ff;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:60%}
+.vx-pad{padding:14px 16px 16px;color:#e4e4e7;line-height:1.7}
+.vx-ver{padding:16px}
+.vx-ver::before{content:'';position:absolute;inset:0;pointer-events:none;background:radial-gradient(120% 140% at 0% 0%,var(--lv),transparent 55%);opacity:.14}
+.vx-vt{position:relative;display:flex;justify-content:space-between;align-items:center;gap:12px}
+.vx-vt .l{display:flex;align-items:center;gap:10px;font-weight:600;font-size:15px}
+.vx-vt .d{width:8px;height:8px;border-radius:50%;background:var(--lv);box-shadow:0 0 12px var(--lv)}
+.vx-bars{display:flex;gap:4px}.vx-bars i{width:22px;height:5px;border-radius:3px;background:rgba(255,255,255,.08);transition:background .4s}
+.vx-ver p{position:relative;margin:10px 0 0;color:var(--mut);font-size:14px;line-height:1.6}
+.vx-tl{padding:6px 16px 10px}
+.vx-mo{position:relative;display:flex;gap:14px;padding:12px 0}
+.vx-mo .rail{flex:none;position:relative;width:26px;display:flex;justify-content:center}
+.vx-mo .rail::before{content:'';position:absolute;top:30px;bottom:-14px;left:50%;width:1px;background:linear-gradient(180deg,rgba(52,211,153,.35),rgba(255,255,255,.06))}
+.vx-mo:last-child .rail::before{display:none}
+.vx-mo .dot{width:26px;height:26px;border-radius:9px;display:grid;place-items:center;font-size:11px;font-weight:600;
+background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.28);color:#6ee7b7}
+.vx-mo .body{flex:1;min-width:0;padding-top:2px}
+.vx-mo .t{display:inline-block;font-size:10.5px;color:var(--dim);margin-bottom:3px}
+.vx-mo p{margin:0;color:#e4e4e7;line-height:1.65}
+.vx-an{display:grid;grid-template-columns:1fr 1fr;gap:1px;background:var(--line)}
+@media (max-width:560px){.vx-an{grid-template-columns:1fr}}
+.vx-an div{padding:14px 16px;background:#0a0a0c}
+.vx-an small{display:flex;align-items:center;gap:7px;font-size:11.5px;color:var(--dim);margin-bottom:4px}
+.vx-an small i{width:6px;height:6px;border-radius:50%;background:var(--c,var(--ok))}
+.vx-an p{margin:0;font-size:14px;color:#d4d4d8;line-height:1.6}
+.vx-fq{margin:4px 0 0;padding:12px 14px;border-radius:16px;background:rgba(255,255,255,.025);border:1px dashed var(--line-2);color:var(--mut);font-size:14.5px}
+.vx-acts{display:flex;gap:8px;flex-wrap:wrap;margin-top:2px}
+.vx-cp{display:inline-flex;align-items:center;gap:7px;height:34px;border:1px solid var(--line);background:rgba(255,255,255,.03);border-radius:999px;padding:0 14px;font-size:12.5px;font-weight:500;color:var(--mut);transition:all .2s}
+.vx-cp:hover{background:rgba(255,255,255,.07);border-color:var(--line-2);color:var(--ink)}
+.vx-cp.ok{color:#6ee7b7;border-color:rgba(52,211,153,.3)}
+
+/* Compositor */
+.vx-dock{position:relative;z-index:2;padding:0 12px;padding-bottom:max(12px,env(safe-area-inset-bottom,0px))}
+.vx-dock::before{content:'';position:absolute;left:0;right:0;bottom:100%;height:36px;pointer-events:none;background:linear-gradient(180deg,transparent,var(--bg))}
+.vx-box{max-width:760px;margin:0 auto;display:flex;align-items:flex-end;gap:6px;padding:7px 7px 7px 20px;border-radius:28px;
+background:rgba(16,16,19,.78);border:1px solid var(--line-2);box-shadow:inset 0 1px 0 rgba(255,255,255,.05),0 20px 50px -20px rgba(0,0,0,.9);
+-webkit-backdrop-filter:blur(24px);backdrop-filter:blur(24px);transition:border-color .25s,box-shadow .25s}
+.vx-box:focus-within{border-color:rgba(52,211,153,.45);box-shadow:0 0 0 4px rgba(16,185,129,.09),inset 0 1px 0 rgba(255,255,255,.05),0 20px 50px -20px rgba(0,0,0,.9)}
+.vx-box textarea{flex:1;resize:none;border:0;background:none;outline:0;color:var(--ink);font:inherit;font-size:16px;line-height:1.45;padding:10px 0;max-height:160px}
+.vx-box textarea::placeholder{color:var(--faint)}
+.vx-mic{flex:none;width:42px;height:42px;border-radius:50%;border:0;background:none;display:grid;place-items:center;color:var(--dim);transition:background .2s,color .2s}
+.vx-mic:hover{color:var(--ink);background:rgba(255,255,255,.06)}.vx-mic:disabled{opacity:.3;cursor:default}
+.vx-mic.on{background:rgba(248,113,113,.16);color:var(--bad);box-shadow:0 0 0 0 rgba(248,113,113,.4);animation:vx-ring 1.6s infinite}
+@keyframes vx-ring{0%{box-shadow:0 0 0 0 rgba(248,113,113,.45)}100%{box-shadow:0 0 0 12px rgba(248,113,113,0)}}
+.vx-send{flex:none;width:42px;height:42px;border-radius:50%;border:0;display:grid;place-items:center;color:#022c22;
+background:linear-gradient(180deg,#4ade9f,#10b981);box-shadow:inset 0 1px 0 rgba(255,255,255,.45),0 8px 22px -8px rgba(16,185,129,.8);transition:transform .2s var(--ease),opacity .2s}
+.vx-send:active:not(:disabled){transform:scale(.92)}
+.vx-send:disabled{background:rgba(255,255,255,.06);color:var(--faint);box-shadow:none;cursor:default}
+.vx-note{max-width:760px;margin:10px auto 0;display:flex;justify-content:center;align-items:center;gap:14px;font-size:11.5px;color:var(--dim);flex-wrap:wrap}
+.vx-note .it{display:inline-flex;align-items:center;gap:6px}
+.vx-meter{width:46px;height:3px;border-radius:3px;background:rgba(255,255,255,.08);overflow:hidden}
+.vx-meter i{display:block;height:100%;border-radius:3px;background:var(--ok);transition:width .6s var(--ease)}
+.vx-limit{max-width:760px;margin:0 auto;padding:18px 20px;border-radius:24px;text-align:center;font-size:14px;color:var(--mut);
+background:rgba(16,16,19,.78);border:1px solid var(--line-2)}
+.vx-limit p{margin:0 0 14px}
+.vx-limit button{display:inline-flex;align-items:center;gap:8px;height:42px;border:0;border-radius:999px;padding:0 20px;font-size:13.5px;font-weight:600;color:#022c22;
+background:linear-gradient(180deg,#4ade9f,#10b981);box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
 .vx-vmsg{color:var(--bad);font-size:12px;margin:0 0 8px;padding:0 12px;text-align:center}
-@media (prefers-reduced-motion:reduce){.vx-in,.vx-dots i,.vx-mic.on{animation:none}}
+
+/* Intro */
+.vx-modal{position:fixed;inset:0;z-index:160;display:flex;align-items:flex-end;justify-content:center;background:rgba(0,0,0,.7);
+-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);animation:vx-fade .3s ease both;
+font-family:'Geist','Inter',ui-sans-serif,system-ui,sans-serif;letter-spacing:-.011em;color:#f4f4f5}
+@media (min-width:640px){.vx-modal{align-items:center;padding:16px}}
+.vx-sheet{width:100%;max-width:420px;padding:26px 24px max(24px,env(safe-area-inset-bottom,0px));border-radius:30px 30px 0 0;
+background:linear-gradient(180deg,#0e0e11,#08080a);border:1px solid rgba(255,255,255,.08);box-shadow:inset 0 1px 0 rgba(255,255,255,.06),0 -30px 80px -20px rgba(0,0,0,.9);
+animation:vx-up .55s cubic-bezier(.22,1,.36,1) both}
+@media (min-width:640px){.vx-sheet{border-radius:30px;padding:30px}}
+@keyframes vx-fade{from{opacity:0}to{opacity:1}}
+@keyframes vx-up{from{opacity:0;transform:translateY(40px) scale(.98)}to{opacity:1;transform:none}}
+
+@media (prefers-reduced-motion:reduce){.vx *,.vx *::before,.vx *::after,.vx-modal,.vx-sheet{animation:none!important;transition:none!important}}
 `;
+
+// Spotlight de las tarjetas de sugerencia
+const trackSpot = (e) => {
+  const r = e.currentTarget.getBoundingClientRect();
+  e.currentTarget.style.setProperty('--mx', `${e.clientX - r.left}px`);
+  e.currentTarget.style.setProperty('--my', `${e.clientY - r.top}px`);
+};
+
+const SUGGESTION_ICONS = [ShoppingBag, Building2, UtensilsCrossed];
 
 // ── Piezas de interfaz ───────────────────────────────────────
 const Avatar = ({ logo }) => (
@@ -311,14 +425,14 @@ function CopyBtn({ text, label }) {
     } catch { /* sin permiso de portapapeles */ }
   };
   return (
-    <button className="vx-cp" onClick={copy}>
+    <button className={`vx-cp ${ok ? 'ok' : ''}`} onClick={copy}>
       {ok ? <Check size={14} /> : <Copy size={14} />}
       {ok ? 'Copiado' : label}
     </button>
   );
 }
 
-// Pensamiento real de Gemini en streaming; puntitos + "Pensando…" mientras no llega nada.
+// Pensamiento real de Gemini en streaming; barras + "Pensando…" mientras no llega nada.
 function Thinking({ text, logo }) {
   const visible = text.length > MAX_THINKING_VISIBLE ? '…' + text.slice(-MAX_THINKING_VISIBLE) : text;
   return (
@@ -326,9 +440,15 @@ function Thinking({ text, logo }) {
       <Avatar logo={logo} />
       <div className="vx-bc">
         {visible ? (
-          <p className="vx-think">{visible}</p>
+          <div className="vx-think vx-in">
+            <header>
+              <span className="vx-dots"><span className="w"><i /><i /><i /></span></span>
+              <span className="vx-shim vx-mono">RAZONANDO</span>
+            </header>
+            <p>{visible}</p>
+          </div>
         ) : (
-          <div className="vx-dots"><i /><i /><i /><span>Pensando…</span></div>
+          <div className="vx-dots"><span className="w"><i /><i /><i /></span><span className="vx-shim">Pensando…</span></div>
         )}
       </div>
     </div>
@@ -345,10 +465,10 @@ function PlanCard({ plan }) {
   const { veredicto, idea_principal, ejecucion, analisis, tipo_hook } = plan;
   const level = LEVELS[String(veredicto?.nivel ?? '').toLowerCase()] ?? LEVELS.medio;
   const rows = [
-    ['Por qué detiene el scroll', analisis?.por_que_detiene_scroll],
-    ['Por qué alguien haría scroll', analisis?.por_que_alguien_haria_scroll],
-    ['Momento más fuerte', analisis?.momento_mas_fuerte],
-    ['Momento más débil', analisis?.momento_mas_debil],
+    ['Por qué detiene el scroll', analisis?.por_que_detiene_scroll, 'var(--ok)'],
+    ['Por qué alguien haría scroll', analisis?.por_que_alguien_haria_scroll, 'var(--bad)'],
+    ['Momento más fuerte', analisis?.momento_mas_fuerte, 'var(--ok)'],
+    ['Momento más débil', analisis?.momento_mas_debil, 'var(--warn)'],
   ].filter((r) => r[1]);
   let k = 1;
   const nx = () => step(k++);
@@ -358,9 +478,12 @@ function PlanCard({ plan }) {
       {plan.titulo && <h3 className="vx-in" style={nx()}>{plan.titulo}</h3>}
 
       {veredicto && (
-        <div className="vx-card vx-ver vx-in" style={{ ...nx(), padding: '14px 16px' }}>
+        <div className="vx-card vx-ver vx-in" style={{ ...nx(), '--lv': level.color }}>
           <div className="vx-vt">
-            <span style={{ color: level.color }}>{veredicto.nivel ? `Potencial ${veredicto.nivel}` : 'Potencial'}</span>
+            <span className="l">
+              <span className="d" />
+              <span style={{ color: level.color }}>{veredicto.nivel ? `Potencial ${veredicto.nivel}` : 'Potencial'}</span>
+            </span>
             <span className="vx-bars" aria-hidden="true">
               {[1, 2, 3].map((n) => <i key={n} style={n <= level.n ? { background: level.color } : undefined} />)}
             </span>
@@ -371,29 +494,42 @@ function PlanCard({ plan }) {
 
       {idea_principal && (
         <div className="vx-card vx-in" style={nx()}>
-          <div className="vx-ch">Idea{tipo_hook && <span>Hook elegido: {tipo_hook}</span>}</div>
+          <div className="vx-ch">
+            <span className="vx-lbl vx-mono">Idea</span>
+            {tipo_hook && <span className="vx-chip"><Sparkles size={11} /> {tipo_hook}</span>}
+          </div>
           <div className="vx-pad">{idea_principal}</div>
         </div>
       )}
 
       {ejecucion?.length > 0 && (
         <div className="vx-card vx-in" style={nx()}>
-          <div className="vx-ch">Ejecución<span>{ejecucion.length} {ejecucion.length === 1 ? 'momento' : 'momentos'}</span></div>
-          {ejecucion.map((e, i) => (
-            <div className="vx-mo" key={i}>
-              <div className="n"><b>{i + 1}</b>{e.momento && <span>{e.momento}</span>}</div>
-              <p>{e.descripcion}</p>
-            </div>
-          ))}
+          <div className="vx-ch">
+            <span className="vx-lbl vx-mono">Ejecución</span>
+            <span className="vx-lbl vx-mono">{ejecucion.length} {ejecucion.length === 1 ? 'momento' : 'momentos'}</span>
+          </div>
+          <div className="vx-tl">
+            {ejecucion.map((e, i) => (
+              <div className="vx-mo" key={i}>
+                <div className="rail"><span className="dot vx-mono">{i + 1}</span></div>
+                <div className="body">
+                  {e.momento && <span className="t vx-mono">{e.momento}</span>}
+                  <p>{e.descripcion}</p>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
       )}
 
       {rows.length > 0 && (
-        <div className="vx-card vx-an vx-in" style={nx()}>
-          <div className="vx-ch">Análisis</div>
-          {rows.map(([label, text]) => (
-            <div key={label}><small>{label}</small><p>{text}</p></div>
-          ))}
+        <div className="vx-card vx-in" style={nx()}>
+          <div className="vx-ch"><span className="vx-lbl vx-mono">Análisis</span></div>
+          <div className="vx-an">
+            {rows.map(([label, text, c]) => (
+              <div key={label}><small><i style={{ '--c': c }} />{label}</small><p>{text}</p></div>
+            ))}
+          </div>
         </div>
       )}
 
@@ -414,24 +550,26 @@ const writeIntroSeen = () => { try { localStorage.setItem(INTRO_KEY, '1'); } cat
 
 function IdeasIntroModal({ onClose }) {
   return createPortal(
-    <div
-      className="fixed inset-0 z-[160] flex items-center justify-center bg-black/70 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="ideas-intro-title"
-    >
-      <div className="w-full max-w-sm rounded-2xl bg-[#141414] p-6 shadow-2xl">
-        <h2 id="ideas-intro-title" className="mb-2 text-lg font-semibold text-white">
+    <div className="vx-modal" role="dialog" aria-modal="true" aria-labelledby="ideas-intro-title">
+      <div className="vx-sheet">
+        <div className="mb-6 flex h-12 w-12 items-center justify-center rounded-2xl border border-yellow-400/25 bg-yellow-400/10">
+          <Sparkles className="h-5 w-5 text-yellow-300" />
+        </div>
+        <h2 id="ideas-intro-title" className="mb-2 text-[24px] font-semibold leading-tight tracking-[-0.03em] text-white">
           Convierte tu idea en un video
         </h2>
-        <p className="text-[14px] leading-relaxed text-neutral-300">
+        <p className="text-[14.5px] leading-relaxed text-zinc-400">
           Cuéntale a VIRAX qué quieres grabar: elige el tipo de hook que mejor funciona y te arma la idea y la ejecución.
         </p>
         <button
           onClick={onClose}
-          className="mt-5 w-full rounded-full bg-white py-3 text-[14px] font-semibold text-black transition-opacity hover:opacity-90 active:scale-[0.98]"
+          className="mt-7 flex h-[50px] w-full items-center justify-center gap-2 rounded-full text-[14.5px] font-semibold text-emerald-950 transition-transform active:scale-[0.98]"
+          style={{
+            background: 'linear-gradient(180deg,#4ade9f,#10b981)',
+            boxShadow: 'inset 0 1px 0 rgba(255,255,255,.45), 0 0 0 1px rgba(16,185,129,.6), 0 12px 32px -12px rgba(16,185,129,.7)',
+          }}
         >
-          Entendido
+          Entendido <ArrowRight size={16} />
         </button>
       </div>
     </div>,
@@ -467,6 +605,7 @@ export default function ChatScreen({
   const abortRef     = useRef(null);  // cancela la llamada en curso al reiniciar o desmontar
   const dictation    = useDictation(setInput);
   const isEmpty      = messages.length === 0 && !loading;
+  const platformIdx  = Math.max(0, PLATFORMS.findIndex((p) => p.id === platform));
 
   const dismissIntro = () => { writeIntroSeen(); setShowIntro(false); };
 
@@ -589,24 +728,31 @@ export default function ChatScreen({
       <style>{CSS}</style>
       {showIntro && <IdeasIntroModal onClose={dismissIntro} />}
 
+      <div className="vx-amb" aria-hidden="true"><i /><i /><b /></div>
+
       {/* Encabezado */}
       <header className="vx-hd">
-        <button className="vx-back" onClick={onBack} aria-label="Volver"><ArrowLeft size={20} /></button>
-        <div className="vx-tabs" role="tablist" aria-label="Plataforma">
-          {PLATFORMS.map((p) => (
-            <button key={p.id} role="tab" aria-selected={platform === p.id} onClick={() => setPlatform(p.id)}>
-              {p.label}
+        <div className="vx-bar">
+          <button className="vx-ib" onClick={onBack} aria-label="Volver"><ArrowLeft size={19} /></button>
+          <div className="vx-tabs" role="tablist" aria-label="Plataforma">
+            <span className="ind" style={{ transform: `translateX(${platformIdx * 100}%)` }} aria-hidden="true" />
+            {PLATFORMS.map((p) => (
+              <button key={p.id} role="tab" aria-selected={platform === p.id} onClick={() => setPlatform(p.id)}>
+                {p.label}
+              </button>
+            ))}
+          </div>
+          <div className="vx-right">
+            {gems != null && (
+              <div className="vx-gems vx-num">
+                <Gem size={13} fill="currentColor" style={{ color: 'var(--ok)' }} />
+                {gems}
+              </div>
+            )}
+            <button className="vx-ib" onClick={resetChat} aria-label="Nuevo chat" title="Nuevo chat">
+              <SquarePen size={18} />
             </button>
-          ))}
-        </div>
-        <div className="vx-right">
-          <button className="vx-reset" onClick={resetChat}>Nuevo chat</button>
-          {gems != null && (
-            <div className="vx-gems">
-              <Gem size={14} fill="currentColor" style={{ color: 'var(--ok)' }} />
-              <span style={{ fontVariantNumeric: 'tabular-nums' }}>{gems}</span>
-            </div>
-          )}
+          </div>
         </div>
       </header>
 
@@ -616,19 +762,31 @@ export default function ChatScreen({
           {isEmpty && (
             <div className="vx-empty">
               <div className="vx-logo vx-in">
-                {userIcon ? <img src={userIcon} alt="VIRAX" /> : 'V'}
+                <div>{userIcon ? <img src={userIcon} alt="VIRAX" /> : 'V'}</div>
               </div>
-              <h2 className="vx-h2 vx-in" style={step(1)}>¿Qué querés grabar hoy?</h2>
-              <p className="vx-in" style={step(2)}>Contame tu idea: VIRAX elige el tipo de hook y te arma el plan.</p>
-              <ul className="vx-sug vx-in" style={step(3)}>
-                {SUGGESTIONS.map((s) => (
-                  <li key={s.label}>
-                    <button onClick={() => pickSuggestion(s.text)}>
-                      <b>{s.label}</b>
-                      <span>{s.hint}</span>
-                    </button>
-                  </li>
-                ))}
+              <div className="vx-eye vx-in" style={step(1)}>
+                <span className="vx-mono">Nuevo</span> Laboratorio de ideas
+              </div>
+              <h2 className="vx-h2 vx-in" style={step(2)}>
+                <span className="g">¿Qué querés </span><span className="e">grabar</span><span className="g"> hoy?</span>
+              </h2>
+              <p className="vx-in" style={step(3)}>Contame tu idea: VIRAX elige el tipo de hook y te arma el plan.</p>
+              <ul className="vx-sug">
+                {SUGGESTIONS.map((s, i) => {
+                  const Icon = SUGGESTION_ICONS[i] ?? Sparkles;
+                  return (
+                    <li key={s.label} className="vx-in" style={step(4 + i)}>
+                      <button onClick={() => pickSuggestion(s.text)} onPointerMove={trackSpot}>
+                        <span className="ic"><Icon size={18} /></span>
+                        <span className="tx">
+                          <b>{s.label}</b>
+                          <span>{s.hint}</span>
+                        </span>
+                        <ArrowUpRight size={16} className="ar" />
+                      </button>
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -642,8 +800,10 @@ export default function ChatScreen({
                 <div className="vx-bc">
                   {isPlan ? (
                     <PlanCard plan={m.plan} />
+                  ) : m.isError ? (
+                    <div className="vx-err vx-in"><AlertCircle size={17} style={{ flex: 'none', marginTop: 2 }} /><span>{m.text}</span></div>
                   ) : (
-                    <p className={`vx-txt vx-in ${m.isError ? 'vx-err' : ''}`}>{m.text}</p>
+                    <p className="vx-txt vx-in">{m.text}</p>
                   )}
                 </div>
               </div>
@@ -690,18 +850,21 @@ export default function ChatScreen({
                   disabled={loading}
                   aria-label={dictation.listening ? 'Detener dictado' : 'Dictar por voz'}
                 >
-                  {dictation.listening ? <Square size={16} /> : <Mic size={20} />}
+                  {dictation.listening ? <Square size={15} fill="currentColor" /> : <Mic size={19} />}
                 </button>
               )}
               <button className="vx-send" onClick={send} disabled={loading || !input.trim()} aria-label="Enviar">
-                <ArrowUp size={20} strokeWidth={2.5} />
+                <ArrowUp size={19} strokeWidth={2.5} />
               </button>
             </div>
 
             <div className="vx-note">
-              {isEmpty && <span>VIRAX elige por vos el tipo de hook y arma el plan.</span>}
-              <span><Gem size={12} fill="currentColor" /> {messageCost} por mensaje</span>
-              <span style={tokenPct >= 85 ? { color: 'var(--bad)' } : undefined}>Sesión {tokenPct}%</span>
+              {isEmpty && <span className="it">VIRAX elige por vos el tipo de hook y arma el plan.</span>}
+              <span className="it vx-num"><Gem size={11} fill="currentColor" style={{ color: 'var(--ok)' }} /> {messageCost} por mensaje</span>
+              <span className="it vx-num" style={tokenPct >= 85 ? { color: 'var(--bad)' } : undefined}>
+                <span className="vx-meter"><i style={{ width: `${tokenPct}%`, background: tokenPct >= 85 ? 'var(--bad)' : undefined }} /></span>
+                Sesión {tokenPct}%
+              </span>
             </div>
           </>
         )}
