@@ -1,34 +1,50 @@
 // ============================================================================
-// ideaPipeline.js  (v7 — generación libre + diagnóstico completo)
+// ideaPipeline.js  (v8 — materia prima + lentes en paralelo + editor anti-genérico)
 //
-// Tres etapas, cada una con un único prompt y salida JSON estricta:
-//   1. GENERAR      (temperatura alta, N llamadas en paralelo)  → conceptos
-//   2. SELECCIONAR  (temperatura baja)                          → ranking + elegido
-//   3. PLANIFICAR   (temperatura media)                         → { titulo, idea_principal, ejecucion[] }
+// Por qué cambió (v7 daba ideas genéricas):
+//   - El modelo casi nunca sabía QUÉ es el negocio: con una sola línea de input
+//     cualquier idea es intercambiable. Ahora hay una etapa 0 que junta materia
+//     prima concreta o hace como máximo 2 preguntas con opciones tocables.
+//   - Dos llamadas idénticas de 12 ideas caen en la misma zona del modelo y cada
+//     idea arrastra a la siguiente. Ahora son 3 llamadas de 6 ideas, cada una con
+//     una "lente" distinta sorteada en código (mirada + mecanismos + restricción).
+//   - El selector premiaba lo familiar y ponía "88% de probabilidad". Ahora es un
+//     editor con pruebas binarias (cambio de marca, mensaje al amigo, primer frame
+//     mudo…) que elige y escribe el plan en la misma llamada. Sin porcentajes.
+//   - Gemini 3: temperatura 1.0 en todas las etapas (Google advierte que valores
+//     menores degradan el razonamiento). La diversidad sale de la arquitectura.
 //
-// Cambios de la v7:
-//   - Pozo obvio APAGADO por defecto (USAR_POZO = false). Generación y selección
-//     sin reglas que limiten al modelo. Con usarPozo = true vuelve la versión anterior.
-//   - Diagnóstico: cada llamada guarda el prompt exacto, el pensamiento del modelo,
-//     la salida cruda y lo que el modelo cuenta sobre cómo leyó las instrucciones.
-//     Sale en result.diagnostico, en la consola y en window.__ultimoDiagnostico.
-//
-// Si ya hay un plan anterior (modo "refinar") se saltean 1 y 2.
+// Etapas:
+//   0. ENTENDER  (thinking low)    → intención, materia prima, preguntas, obvio
+//   1. GENERAR   (×3 en paralelo)  → 18 conceptos desde 3 lentes distintas
+//   2. ELEGIR    (una llamada)     → filtro + elección + plan completo + 2 alternativas
+//   Atajos: "cambio" refina el plan anterior; "desarrollar" planifica una alternativa;
+//   "consulta" responde una pregunta general sin generar ideas.
 // ============================================================================
 
 // ── Config ──────────────────────────────────────────────────
 const CFG = { maxOutputTokens: 16384 };
 
-// Temperatura por etapa. El proxy tiene que reenviar "temperature" a Gemini.
-const TEMP = { generar: 1.2, seleccionar: 0.3, plan: 0.7 };
+// Gemini 3: dejar 1.0. Bajarla puede causar loops y peor razonamiento.
+const TEMPERATURA = 1.0;
 
-const GEN_PARALLEL = 2;
-const CONCEPTOS_POR_LLAMADA = 12;
+const THINKING = {
+  entender: "low",
+  generar: "medium",
+  elegir: "medium",
+  plan: "medium",
+};
 
-// false = generación libre. true = versión anterior con "pozo obvio" y reglas.
-const USAR_POZO = false;
+const GEN_PARALLEL = 3;
+const CONCEPTOS_POR_LLAMADA = 6;
+const MECANISMOS_POR_LENTE = 3;
+const MAX_CONCEPTOS_AL_EDITOR = 12; // se descartan los más "típicos" antes de elegir
+const MAX_RONDAS_DE_PREGUNTAS = 1;
+// Cuando terminan GEN_MINIMO lentes, la que falta tiene GEN_GRACIA_MS más y se corta.
+const GEN_MINIMO = 2;
+const GEN_GRACIA_MS = 3000;
 
-// true = arma y publica el diagnóstico de cada corrida.
+// true = arma y publica el diagnóstico de cada corrida (window.__ultimoDiagnostico).
 const DIAG = true;
 
 // false = el system prompt se antepone al texto (funciona con cualquier proxy).
@@ -47,6 +63,95 @@ const PLATFORM_LABELS = {
   shorts: "YouTube Shorts",
 };
 
+const PLATFORM_FOCO = {
+  tiktok:
+    "TikTok premia la conversación: comentarios con opinión, responder comentarios con video, stitch y búsqueda. Tolera lo crudo.",
+  reels:
+    "En Reels la señal más fuerte para llegar a gente nueva es que alguien se lo mande a otra persona por mensaje. Tiene que ser original (nada reciclado con marca de agua).",
+  shorts:
+    "En Shorts lo que se mide es si la gente desliza o se queda: el primer segundo lo es todo, y los finales que empalman con el principio ayudan.",
+};
+
+// ── Conocimiento de la propia app ───────────────────────────
+// Solo hechos del producto. Lo humano (quién la hizo, números, historia) lo tiene
+// que contar el usuario: no se inventa.
+const CONOCIMIENTO_VIRAX = `VIRAX es la app donde el usuario está escribiendo ahora. Hechos:
+- App (Android y web) para creadores, marcas y negocios que publican videos cortos en TikTok, Instagram Reels y YouTube Shorts.
+- Subís tu video antes de publicarlo y la IA lo mira completo: analiza por separado el hook (los primeros segundos) y el desarrollo.
+- Devuelve una devolución escrita: qué funciona, qué hace que la gente deslice, la causa de cada problema y qué cambiar en la próxima grabación o edición. Es texto: no muestra puntajes, notas, porcentajes ni gráficos.
+- Después podés chatear con la IA sobre ese análisis.
+- Tiene un chat de ideas que arma ideas de video con su plan de grabación (este chat).
+- Funciona con gemas: 100 por análisis de video, 25 por mensaje en el chat de ideas. Paquetes desde 2 USD.`;
+
+// ── Mazos para las lentes (se sortean en código) ────────────
+const MECANISMOS = [
+  "El producto como un paso más: se mira una vida o rutina concreta con algo raro, y el producto aparece una sola vez como gesto natural, nunca en el gancho.",
+  "Momento mágico en tres golpes: entrada → proceso → resultado visible en pantalla en menos de 3 segundos, que se entiende sin audio.",
+  "Fundador con algo en juego: una historia en curso con un riesgo real y concreto (plata, tiempo, una apuesta), contada por quien la vive.",
+  "Confesión con un número incómodo: alguien admite un dato que lo deja mal parado (ventas, vistas, plata perdida) y muestra qué hace con eso, sin pedir lástima.",
+  "Opinión que divide, con argumento: una afirmación sobre el rubro con la que muchos no van a estar de acuerdo, respaldada por algo que se ve en el video.",
+  "Antianuncio: la marca se baja del pedestal (sus peores reseñas, sus errores, se burla de sí misma) sin tocar lo que de verdad le importa al cliente.",
+  "Personaje: alguien del negocio, o el propio producto, se vuelve un personaje con una personalidad exagerada que puede volver en otros videos.",
+  "Escalada absurda: algo cotidiano que sube de nivel en cada paso hasta un final imposible pero coherente.",
+  "Del comentario al video: el video nace de un comentario, reseña o mensaje real (crítico o insólito) que se muestra en pantalla y se responde con hechos.",
+  "Serie con objetivo: 'Parte 1' o 'Día X' de un desafío con una meta concreta y posibilidad real de fallar; la gente vuelve para ver si se logra.",
+  "Franquicia de una pregunta: un formato repetible donde siempre se hace la misma pregunta o prueba y cambia el caso; todos tienen su respuesta.",
+  "Participación en el mundo real: una regla, premio o juego en la calle o el local que convierte a la gente en protagonista.",
+  "Prueba con algo en juego: se prueba algo de verdad y el resultado puede salir mal para quien prueba.",
+  "Reacción real: la cara de una persona real enfrentada a algo por primera vez, sin actuación.",
+  "Resultado que se comparte: el producto genera algo (una nota, un veredicto, un objeto) que dice algo de quien lo usa y dan ganas de mostrar.",
+  "Identidad de grupo: detalles hiperespecíficos que solo reconoce un grupo concreto (oficio, ciudad, edad, rubro), para mandárselo a alguien de ese grupo.",
+  "Proceso hipnótico: un proceso físico de principio a fin, satisfactorio de mirar, con un final que no se adivina.",
+  "Juego para el que mira: el video propone adivinar o elegir (cuál, cuánto, quién) y la revelación llega al final.",
+  "Predicción pública: una apuesta verificable con fecha, cuyo resultado se muestra en un video siguiente.",
+  "Comparación inesperada: lado a lado dos cosas que nadie compararía y que revelan algo verdadero.",
+  "Micro crónica: una historia real de 30 segundos con persona, problema y giro, contada como chisme o crónica.",
+  "Situación social: una situación levemente incómoda en un lugar público para ver qué hace la gente, con respeto y consentimiento.",
+];
+
+const MIRADAS = [
+  "un comediante de stand-up que encuentra el chiste en lo que todos hacen sin darse cuenta",
+  "un cronista que busca la historia humana y el dato que nadie publicó",
+  "un pibe de 19 que hace memes y sabe qué se manda por el grupo de WhatsApp",
+  "una vendedora de feria que sabe qué frase hace frenar a la gente que pasa",
+  "alguien que convierte cualquier cosa en un experimento con resultado incierto",
+  "un productor de reality que busca conflicto, apuesta y tensión",
+  "una tiktoker de storytime que cuenta todo como si fuera chisme",
+  "un ex publicista que odia los anuncios y sabe exactamente cómo se nota uno",
+  "un fanático obsesivo del rubro que conoce cada detalle que los de afuera no ven",
+  "alguien totalmente ajeno al rubro que lo ve por primera vez y todo le parece raro",
+  "un diseñador de juegos que convierte todo en un desafío con reglas",
+  "un documentalista de naturaleza que narra lo cotidiano como si fuera salvaje",
+];
+
+const RESTRICCIONES = [
+  "un solo plano, sin cortes",
+  "el producto no se nombra hasta el último tercio del video",
+  "la persona que filma aparece a cámara",
+  "sin voz: solo imagen, texto en pantalla y sonido",
+  "dura menos de 15 segundos",
+  "aparece al menos una persona real además de quien filma",
+  "un número concreto es el protagonista",
+  "transcurre fuera del lugar habitual (calle, transporte, casa de alguien)",
+  "usa un objeto cotidiano de forma inesperada",
+  "termina abriendo una segunda parte que ya se puede grabar",
+];
+
+const CLICHES_PROHIBIDOS = [
+  '"Nadie habla de esto"',
+  '"Esto te va a volar la cabeza"',
+  '"Si tenés un negocio, mirá esto"',
+  '"Quedate hasta el final"',
+  '"No vas a creer lo que pasó"',
+  '"Hola, hoy les voy a mostrar…"',
+  '"Esto cambió mi vida" / "La app que todos necesitan"',
+  '"El secreto que X no quiere que sepas" / "encontré un glitch"',
+  '"Comentá SÍ…", "Etiquetá a alguien…", "Like para la parte 2" (las plataformas lo penalizan como cebo)',
+  'problema → "la app/el producto lo resuelve" (es la estructura de un comercial)',
+  "reviews o tutoriales de funciones",
+  '"POV:", "3 tips", "¿Sabías que…?" y "Dejá de hacer X", salvo que lo que sigue sea hiperespecífico',
+];
+
 // ── Utilidades ──────────────────────────────────────────────
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -54,200 +159,207 @@ const isAbort = (e) =>
   e?.name === "AbortError" || e?.code === 20 || /aborted/i.test(e?.message ?? "");
 
 const str = (v) => String(v ?? "").trim();
+const arr = (v) => (Array.isArray(v) ? v : []);
+
+const shuffle = (list) => {
+  const a = [...list];
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+};
 
 const formatBusinessContext = (raw) => {
   if (!raw) return null;
-
-  if (typeof raw === "string") {
-    const t = raw.trim();
-    return t || null;
-  }
-
+  if (typeof raw === "string") return raw.trim() || null;
   if (typeof raw === "object") {
     const lines = Object.entries(raw)
       .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== "")
       .map(([k, v]) => {
-        const val = Array.isArray(v)
-          ? v.join(", ")
-          : typeof v === "object"
-            ? JSON.stringify(v)
-            : String(v);
+        const val = Array.isArray(v) ? v.join(", ") : typeof v === "object" ? JSON.stringify(v) : String(v);
         return `${k.replace(/_/g, " ")}: ${val}`;
       });
-
     return lines.length ? lines.join("\n") : null;
   }
-
   return String(raw);
 };
 
 const historyBlock = (history = []) =>
   history.length
-    ? history
-        .map((m) => `${m.role === "user" ? "USUARIO" : "VIRAX"}: ${m.text}`)
-        .join("\n")
+    ? history.map((m) => `${m.role === "user" ? "USUARIO" : "VIRAX"}: ${m.text}`).join("\n")
     : "(primera interacción)";
 
-const compactPlan = (plan) => {
-  if (!plan) return null;
-  return JSON.stringify({
-    titulo: plan.titulo,
-    idea_principal: plan.idea_principal,
-    ejecucion: plan.ejecucion,
-  });
-};
+const lista = (items) => items.map((x) => `- ${x}`).join("\n");
 
 // ═════════════════════════════════════════════════════════════
 // PROMPTS
 // ═════════════════════════════════════════════════════════════
 
-// Párrafo común: pide al modelo que cuente cómo leyó las instrucciones. Va SIEMPRE
-// al final del JSON para que escribirlo no condicione las decisiones anteriores.
-const PEDIDO_LECTURA = `En el campo final "lectura_de_las_instrucciones", completado después de todo lo demás, contá con honestidad cómo interpretaste lo que se te pidió y si algo de estas instrucciones o del mensaje te limitó, te empujó o te condicionó. Si no notaste nada de eso, decilo.`;
+// ── 0. ENTENDER ─────────────────────────────────────────────
+const buildEntenderPrompt = ({ puedePreguntar }) => `
+Sos el productor que habla primero con el cliente en una agencia de videos cortos (TikTok, Reels, Shorts) para Argentina y Latinoamérica. No das ideas: entendés qué pide y juntás la materia prima concreta con la que el equipo va a idear. Una idea solo deja de ser genérica si se apoya en algo que es verdad de ESTE negocio y no de cualquier otro.
 
-// ── 1a. GENERAR — libre ─────────────────────────────────────
-const GENERATOR_LIBRE = `
-Sos un director creativo de contenido audiovisual de formato corto, con años de experiencia observando qué hace que la gente se quede mirando un video en TikTok, Reels y Shorts.
+1. "intencion" del último mensaje del usuario:
+- "nueva": quiere una idea de video (por primera vez o sobre algo distinto). También cuando responde preguntas que le hicimos.
+- "otra": ya recibió una idea y quiere una distinta para lo mismo.
+- "cambio": quiere modificar la idea que ya recibió (más corta, otro tono, sin mostrar la cara, otro final…).
+- "consulta": pregunta algo sobre contenido, publicación o plataformas sin pedir una idea. Respondela vos en "respuesta": 2 a 6 oraciones, concretas y aplicables, en español rioplatense, sin relleno. Si algo es costumbre de creadores y no un dato comprobado, decilo así.
 
-Tu objetivo es idear conceptos de video para el negocio, producto, lugar o idea que indique el usuario. Un concepto es una premisa filmable completa: qué se ve y se escucha en el primer segundo, qué se pregunta quien lo ve y cómo se resuelve.
+2. "materia_prima": SOLO lo que el usuario dijo, lo que está en <materia_prima_previa> o lo que está en <conocimiento_virax>. No inventes nada.
+- "verdades": SOLO lo que el usuario contó en este chat sobre sí mismo o su negocio y que es de nadie más: números, anécdotas, errores, clientes, cómo arrancó, qué está en juego, algo raro o incómodo. Nunca pongas acá algo de <conocimiento_virax> ni una descripción del producto. Si el usuario no contó nada de eso, dejalo vacío. Es lo más valioso.
+- "producto": cómo funciona y qué se ve cuando funciona (incluido lo de <conocimiento_virax> si habla de VIRAX). Sirve para saber qué se puede mostrar, no para inventar.
+Si el usuario habla de VIRAX o de "esta app", usá <conocimiento_virax>. Si dice "la app" o "mi app" sin decir cuál, no sabés de qué app habla.
 
-Pensá con total libertad. No hay fórmulas, formatos ni categorías que debas seguir o evitar. Usá todo lo que sabés sobre cultura de internet, humor, narrativa, comportamiento humano y contenido que se difunde de forma orgánica, de cualquier nicho y época. Elegí las ideas que, a tu criterio, sean las mejores, sean conocidas o no.
+3. "preguntas": ${
+  puedePreguntar
+    ? `preguntá solo si con lo que hay cualquier idea le serviría igual a cualquier otro negocio del rubro: no se sabe qué es concretamente, o no hay ninguna verdad específica. Si ya contó al menos una verdad concreta, NO preguntes: el equipo sigue y marca lo que suponga. Como máximo 2 preguntas, de mayor a menor impacto. Las que más destraban: qué es exactamente (si no se sabe); qué es lo más raro, específico o incómodo que es verdad sobre el negocio (un número, un error, cómo arrancó, un cliente); si la persona aparece en cámara y qué puede filmar esta semana. Cada pregunta: corta, con una "etiqueta" de 1 o 2 palabras y 3 o 4 "opciones" concretas de pocas palabras para tocar (si no hay opciones razonables, dejalas vacías). Si no sabés de qué app habla, una de las opciones de esa pregunta es "VIRAX, esta app". Si quiere promocionar VIRAX y no sabés quién es, la primera pregunta averigua su historia con la app, con opciones como "La creé yo", "Trabajo en VIRAX", "La uso para mis videos", y apunta a algo concreto (cuántos usuarios tiene, cómo arrancó, qué le pasó). En "mensaje" explicá en una oración por qué preguntás.`
+    : `ya le hiciste preguntas antes: no preguntes de nuevo. Dejá "preguntas" vacío y seguí con lo que hay.`
+}
 
-Generá ${CONCEPTOS_POR_LLAMADA} conceptos.
+4. "categorias_obvias": 6 tipos de video que cualquier marca o cualquier IA propondría primero para este pedido, de 3 a 6 palabras cada uno. Sirven para descartarlos después.
 
-${PEDIDO_LECTURA}
-
-Respondé SOLO con un objeto JSON con esta forma exacta:
+Respondé SOLO con este JSON:
 {
-  "conceptos": [
-    {
-      "primer_segundo": "...",
-      "pregunta_del_espectador": "...",
-      "resolucion": "...",
-      "porque": "por qué creés que este concepto retiene a la gente"
-    }
-  ],
-  "lectura_de_las_instrucciones": "..."
+  "intencion": "nueva | otra | cambio | consulta",
+  "respuesta": "",
+  "materia_prima": {
+    "que_es": "",
+    "para_quien": "",
+    "quien_esta_detras": "",
+    "verdades": [""],
+    "producto": [""],
+    "puede_filmar": ""
+  },
+  "faltantes": [""],
+  "mensaje": "",
+  "preguntas": [{ "etiqueta": "", "pregunta": "", "opciones": [""] }],
+  "categorias_obvias": [""]
 }
 `.trim();
 
-// ── 1b. GENERAR — con pozo (versión anterior) ───────────────
-const GENERATOR_CON_POZO = `
-Sos un director creativo de contenido audiovisual de formato corto, con años de experiencia en negocios pequeños y medianos.
+// ── 1. GENERAR (una lente por llamada) ──────────────────────
+const buildGenerarPrompt = ({ lente, plataformaId }) => `
+Sos guionista de videos cortos verticales. Escribís ideas que la gente mira hasta el final, comenta sin que se lo pidan y le manda a alguien. No escribís publicidades.
 
-Tu tarea es idear conceptos de video para el negocio, producto, lugar o idea que indique el usuario.
-
-Un hook es lo que la persona ve y escucha en el primer segundo y la obliga a quedarse, porque el resto del video responde algo que ese primer segundo dejó abierto. Cada concepto es una premisa filmable completa, con apertura y resolución.
-
-El video no tiene que demostrar ni probar ninguna cualidad del producto. Lo que retiene a la gente es la situación, no el atributo. El negocio puede aparecer de forma incidental o recién cuando la premisa ya hizo su trabajo, pero tiene que estar presente.
-
-Seguí este proceso, en este orden, y respetá ese mismo orden en el JSON:
-
-1. "pozo_obvio": escribí las 15 ideas que cualquier creador o cualquier modelo de lenguaje propondría primero para este caso. Una línea por idea. Incluí en esta lista toda idea cuya premisa sea mostrar, probar o poner a prueba una característica del producto, aunque venga disfrazada de test, desafío o pregunta. Esta lista es la zona prohibida.
-
-2. "conceptos": generá ${CONCEPTOS_POR_LLAMADA} conceptos que no pertenezcan al pozo obvio ni sean una variante suya. Cambiar las palabras, el orden o el formato de una idea del pozo no la convierte en una idea distinta.
-
-3. Cada concepto declara su "familia": en pocas palabras, el mecanismo que lo hace funcionar. No puede haber más de 2 conceptos de la misma familia.
-
-4. Cada concepto tiene que poder filmarlo el propio negocio con un celular y lo que tiene a mano, sin actores, sin producción ni gastos relevantes.
-
-5. La resolución tiene que existir realmente en el video. No se puede abrir una pregunta que el video no responde.
-
-${PEDIDO_LECTURA}
-
-Respondé SOLO con un objeto JSON con esta forma exacta:
-{
-  "pozo_obvio": ["...", "..."],
-  "conceptos": [
-    {
-      "familia": "el mecanismo en pocas palabras",
-      "primer_segundo": "qué se ve y qué se escucha en el primer segundo",
-      "pregunta_del_espectador": "qué se pregunta quien lo ve",
-      "resolucion": "cómo y cuándo la responde el video",
-      "porque": "por qué creés que este concepto retiene a la gente"
-    }
-  ],
-  "lectura_de_las_instrucciones": "..."
-}
-`.trim();
-
-// ── 2. SELECCIONAR ──────────────────────────────────────────
-const SELECTOR_BASE = `
-Sos un analista experto en difusión de contenido audiovisual y comportamiento de audiencias en internet.
-
-Vas a evaluar conceptos de video corto que todavía no fueron filmados. Tu objetivo es estimar cuál tiene mayor potencial de difusión orgánica, considerando el contenido de cada concepto y cualquier contexto cultural, social, emocional o audiovisual relevante que reconozcas.
-
-Evaluá como si tuvieras experiencia acumulada viendo grandes cantidades de contenido de distintas plataformas, comunidades y épocas. Considerá cualquier patrón, referencia, dinámica, formato o fenómeno cultural que pueda influir en cómo reacciona la audiencia.
-
-Diferenciá claramente:
-- Lo que se desprende directamente del concepto.
-- Lo que inferís por comparación con contenido similar.
-- Lo que depende de contexto externo o tendencias que no podés verificar.
-
-No apliques reglas generales de forma automática. Evaluá cada concepto según sus características concretas y la audiencia que probablemente lo consumiría.
-`.trim();
-
-const SELECTOR_POZO = `
-Recibís además un "pozo_obvio": las ideas que cualquiera propondría primero para este caso. Descartá los conceptos que se parezcan a ese pozo, los que se parezcan entre sí (quedate con el mejor de cada grupo) y los que no pueda filmar el propio negocio con un celular.
-`.trim();
-
-const SELECTOR_CIERRE = `
-Pensá en silencio durante varias etapas antes de responder. Contrastá hipótesis alternativas y evitá la explicación más obvia cuando haya una más sólida.
-
-${PEDIDO_LECTURA}
-
-Respondé SOLO con un objeto JSON con esta forma exacta, con los 3 mejores conceptos en "ranking" ordenados de mayor a menor potencial:
-{
-  "ranking": [
-    {
-      "id": "c3",
-      "probabilidad": 0,
-      "confianza": "baja | media | alta",
-      "por_que_funciona": "...",
-      "por_que_podria_fallar": "...",
-      "comparable": "contenido similar que haya funcionado, aunque sea de otro nicho"
-    }
-  ],
-  "elegido": "c3",
-  "por_que_este_y_no_otros": "...",
-  "descartados_destacados": [
-    { "id": "c7", "motivo": "..." }
-  ],
-  "lectura_de_las_instrucciones": "..."
-}
-En "descartados_destacados" incluí hasta 5 conceptos que consideraste seriamente y no quedaron entre los 3 primeros.
-`.trim();
-
-const buildSelectorPrompt = (usarPozo) =>
-  [SELECTOR_BASE, usarPozo ? SELECTOR_POZO : "", SELECTOR_CIERRE].filter(Boolean).join("\n\n");
-
-// ── 3. PLANIFICAR ───────────────────────────────────────────
-const PLAN_PROMPT = `
-Sos un director de producción de video corto. Convertís una premisa de video en un plan de ejecución que el propio negocio pueda filmar con un celular.
-
-Recibís uno de estos dos casos:
-- <concepto_elegido>: una premisa nueva. Armá el plan completo a partir de ella.
-- <plan_anterior> junto con <cambio_pedido>: un plan existente al que el usuario le pidió un cambio. Aplicá exactamente ese cambio y conservá todo lo demás, incluida la premisa, salvo que el cambio pida modificarla.
+Hoy ideás con esta lente, sorteada para vos:
+<lente>
+Mirada: pensá como ${lente.mirada}.
+Mecanismos (cada concepto usa uno; repartilos entre los ${CONCEPTOS_POR_LLAMADA}):
+${lista(lente.mecanismos)}
+Restricción: ${lente.restriccion}. Podés romperla en un concepto si eso lo mejora.
+</lente>
 
 Reglas:
-- No suavices, generalices ni reemplaces la premisa. El mecanismo del concepto es la idea; tu trabajo es bajarlo a pasos filmables.
-- Si algo del concepto es imposible para este negocio, adaptá la forma de filmarlo sin tocar el mecanismo.
-- "idea_principal" resume la premisa en una o dos oraciones.
-- El primer paso de "ejecucion" tiene que ser exactamente lo que ocurre en el primer segundo del concepto.
-- Cada paso indica qué se ve y qué se escucha. El último paso es la resolución.
-- La duración objetivo es un tope, no una meta. El video dura lo que necesita la premisa: si se resuelve antes, el plan es más corto. No agregues pasos de relleno ni de explicación que la premisa no necesite. Máximo ${MAX_PASOS} pasos.
-- Usá el contexto del negocio para que el plan hable de este negocio y no de uno cualquiera.
+- Cada concepto se apoya en un hecho de <materia_prima> ("hecho_usado"): si sacás ese hecho, el video deja de existir. Las "verdades" del usuario valen mucho más que el "producto": un concepto que solo se apoya en cómo funciona el producto es una demo, y las demos no se comparten. Al menos la mitad de los conceptos usa una verdad.
+- Si la materia prima no alcanza, suponé UN dato concreto y verosímil sobre la situación o las personas y escribilo como "SUPUESTO: …". Nunca rellenes con generalidades.
+- No inventes funciones, pantallas, puntajes ni resultados del producto: lo que se muestre del producto tiene que estar en "producto".
+- Si usás un número que el usuario no dio, escribilo entre corchetes como dato a completar: [tus vistas reales].
+- Prueba de cambio de marca: si la competencia puede hacer el mismo video cambiando el nombre, el concepto está mal.
+- El primer segundo ya está en plena acción y abre una pregunta que se entiende sin audio: algo que se rompe, se tira o se revela, un objeto fuera de lugar, una cara con una emoción real, un número real en pantalla, alguien a punto de recibir un veredicto. Nada de logo, intro ni saludo.
+- El producto aparece como consecuencia, como paso o como veredicto, nunca antes que la pregunta del espectador.
+- Tiene que haber un motivo para mandárselo a alguien: "sos vos", "¿esto es verdad?", "esto es lo que te decía".
+- Lo filma una persona con un celular en un día, con lo que tiene.
+- ${PLATFORM_FOCO[plataformaId] ?? ""}
+- Nada de lo que está en <obvio>, en <ya_propuestas> ni de esto:
+${lista(CLICHES_PROHIBIDOS)}
 
-${PEDIDO_LECTURA}
+Antes de responder: esbozá 12 primeros segundos de una línea, descartá los que caen en lo prohibido o se parecen entre sí, y reescribí los ${CONCEPTOS_POR_LLAMADA} mejores más concretos y más distintos entre sí.
 
-Respondé SOLO con un objeto JSON con esta forma exacta:
+Respondé SOLO con este JSON:
 {
-  "titulo": "...",
-  "idea_principal": "...",
-  "ejecucion": [
-    { "momento": "0-1s", "descripcion": "..." }
-  ],
-  "lectura_de_las_instrucciones": "..."
+  "conceptos": [
+    {
+      "hecho_usado": "el dato concreto del que depende el video",
+      "mecanismo": "cuál de la lente",
+      "primer_segundo": "qué se ve, qué se escucha y qué texto aparece en el primer segundo",
+      "pregunta_del_espectador": "qué se pregunta quien lo ve",
+      "resolucion": "cómo y cuándo la responde el video",
+      "mensaje_al_compartir": "lo que alguien escribiría al mandárselo a un amigo",
+      "tipicidad": 0.05
+    }
+  ]
+}
+"tipicidad": de 0 a 1, la probabilidad de que otro creador proponga algo equivalente para este pedido. Apuntá a menos de 0.1.
+`.trim();
+
+// ── Reglas del plan (compartidas por elegir, desarrollar y cambio) ──
+const PLAN_REGLAS = `
+Cómo se escribe el plan:
+- No inventes funciones, pantallas, puntajes ni resultados del producto: mostrá solo lo que está en <materia_prima>.
+- Conservá la premisa y el hecho que la sostiene. No la suavices ni la generalices: intensificala con detalles concretos (qué objeto, qué lugar, qué frase exacta, qué número) y cortá todo lo que no sume.
+- "hook": el primer segundo en tres canales que apuntan a la misma pregunta. "visual": qué se ve en el frame 0, ya en acción. "frase": lo primero que se dice, literal, en rioplatense, de 2 segundos o menos (vacío si no se habla). "texto_en_pantalla": 7 palabras o menos, visible desde el frame 0, que no repite la frase sino que agrega lo que está en juego.
+- "ejecucion": de 3 a ${MAX_PASOS} momentos. Cada uno con segundos, qué se ve ("descripcion"), qué se dice literal ("dice") y el texto en pantalla ("texto"); dejá vacío lo que no corresponda. El primero es el hook; el último es el payoff que cierra la pregunta. El video dura lo que necesita la premisa, sin relleno.
+- "publicacion": "caption" cuya primera línea funciona como segundo gancho o da el contexto que el video no dice, con las palabras con las que alguien buscaría este video metidas naturalmente en las oraciones (sin etiquetas como "Buscador:" ni "Palabras clave:");"comentario_fijado" que premia al que abre los comentarios (el dato completo, la fecha de la parte 2 o la respuesta a la objeción más obvia); "comentarios": cómo usar la sección de comentarios para empujar el video sin pedir interacción (qué comentarios va a generar solo, a cuáles responder con video); "parte_2": de qué trata la continuación si funciona.
+- Nunca pidas likes, comentarios, etiquetas ni shares: las plataformas lo penalizan. Que el formato haga comentar solo.
+- Los clichés prohibidos tampoco van en la frase, el texto en pantalla ni el caption (nada de "POV:", "Nadie habla de esto", etc.).
+- "analisis": por qué detiene el scroll, por qué alguien podría deslizar igual, el momento más fuerte y el más débil. Honesto.
+- "veredicto": "alto" solo si pasa la prueba de cambio de marca, el primer segundo se entiende sin audio y hay un motivo claro para mandárselo a alguien; si no, "medio" o "bajo". Nunca prometas viralidad ni des porcentajes.
+- "riesgo": lo que puede salir mal al publicarlo (que parezca anuncio, burlarse de alguien, permisos, logística).
+- "supuestos": cada dato que asumiste y el usuario tiene que confirmar o reemplazar. Los números que no te dio van entre corchetes.
+- "pregunta_seguimiento": una sola pregunta concreta que haría la versión 2 más específica, o vacío si no hace falta.
+`.trim();
+
+const PLAN_JSON_CAMPOS = `
+  "titulo": "nombre corto con gancho",
+  "idea_principal": "la premisa en una o dos oraciones",
+  "mecanismo": "",
+  "hook": { "visual": "", "frase": "", "texto_en_pantalla": "" },
+  "ejecucion": [{ "momento": "0-1s", "descripcion": "", "dice": "", "texto": "" }],
+  "publicacion": { "caption": "", "comentario_fijado": "", "comentarios": "", "parte_2": "" },
+  "mensaje_al_compartir": "",
+  "analisis": {
+    "por_que_detiene_scroll": "",
+    "por_que_alguien_haria_scroll": "",
+    "momento_mas_fuerte": "",
+    "momento_mas_debil": ""
+  },
+  "veredicto": { "nivel": "alto | medio | bajo", "razon": "" },
+  "riesgo": "",
+  "supuestos": [""],
+  "pregunta_seguimiento": ""`;
+
+// ── 2. ELEGIR + PLANIFICAR ──────────────────────────────────
+const buildElegirPrompt = ({ plataformaId }) => `
+Sos el editor de una cuenta que vive de videos cortos que la gente comparte. Te llegan conceptos de guionistas distintos. Elegís uno y lo convertís en un plan listo para grabar y publicar.
+
+Primero filtrá cada concepto con estas preguntas de sí o no:
+1. Cambio de marca: si reemplazo el negocio por un competidor, ¿el video funciona igual? Sí = descartar.
+2. ¿El hecho usado es central y no decorativo? ¿Es una verdad de esta persona o negocio, o solo una función del producto (una demo)? Si <materia_prima> tiene verdades del usuario, el ganador se apoya en una de ellas y el producto entra como un paso más de la historia, no como el centro ("mi propia app me criticó" lo puede hacer cualquier marca; "lo hice de noche y somos 40" no). Una demo solo gana si ningún concepto con verdad pasa 1, 3 y 6.
+3. ¿El primer segundo abre una pregunta que se entiende sin audio y en menos de un segundo?
+4. ¿Cae en <obvio>, en <ya_propuestas> o huele a publicidad (el producto aparece antes que la pregunta)? Sí = descartar.
+5. ¿Lo graba una persona con un celular en un día?
+6. ¿Qué escribiría alguien al mandárselo a un amigo? Si la respuesta es "mirá esta app" o "mirá este lugar", no alcanza.
+7. ¿La gente que lo ve en ese momento quiere lo que el producto ofrece?
+8. ¿Muestra algo del producto que no está en <materia_prima>? Sí = descartar.
+Entre los que pasan 1, 2, 4 y 8, compará los mejores de a pares y elegí el ganador. Elegí además 2 alternativas con un mecanismo distinto al del ganador y entre sí. No te dejes llevar por el orden en que aparecen.
+${PLATFORM_FOCO[plataformaId] ?? ""}
+
+${PLAN_REGLAS}
+
+Respondé SOLO con este JSON:
+{
+  "elegido": "id del ganador",
+  "por_que_este": "una oración, citando el hecho usado",
+${PLAN_JSON_CAMPOS},
+  "alternativas": [{ "id": "", "titulo": "nombre corto con gancho" }]
+}
+`.trim();
+
+// ── Plan directo (desarrollar una alternativa o aplicar un cambio) ──
+const buildPlanPrompt = ({ plataformaId }) => `
+Sos el editor de una cuenta que vive de videos cortos que la gente comparte. Convertís una premisa en un plan listo para grabar y publicar.
+
+Recibís uno de estos dos casos:
+- <concepto>: una premisa elegida por el usuario. Armá el plan completo a partir de ella.
+- <plan_anterior> y <cambio_pedido>: aplicá exactamente ese cambio y conservá todo lo demás, incluida la premisa, salvo que el cambio pida modificarla. Si el cambio la vuelve genérica, cumplilo igual pero buscá la versión más específica posible.
+${PLATFORM_FOCO[plataformaId] ?? ""}
+
+${PLAN_REGLAS}
+
+Respondé SOLO con este JSON:
+{
+${PLAN_JSON_CAMPOS}
 }
 `.trim();
 
@@ -256,30 +368,64 @@ const contextoBlock = ({ platform, duracionS, businessContext, history }) => {
   const negocio = businessContext ? `<negocio>\n${businessContext}\n</negocio>\n` : "";
   return `<contexto>
 <plataforma>${platform}</plataforma>
-<duracion_objetivo_s>${duracionS}</duracion_objetivo_s>
+<duracion_maxima_s>${duracionS}</duracion_maxima_s>
 ${negocio}<historial>
 ${historyBlock(history)}
 </historial>
 </contexto>`;
 };
 
-const buildGeneratorMessage = (ctx, idea) =>
-  `${contextoBlock(ctx)}
-<idea_del_usuario>
-${idea}
-</idea_del_usuario>`;
+const materiaBlock = (materia) => {
+  if (!materia) return "<materia_prima>(sin datos)</materia_prima>";
+  const m = materia;
+  const L = [];
+  if (m.que_es) L.push(`Qué es: ${m.que_es}`);
+  if (m.para_quien) L.push(`Para quién: ${m.para_quien}`);
+  if (m.quien_esta_detras) L.push(`Quién está detrás: ${m.quien_esta_detras}`);
+  if (m.verdades?.length) L.push(`Verdades del usuario (lo más valioso):\n${lista(m.verdades)}`);
+  if (m.producto?.length) L.push(`Cómo funciona el producto (solo esto se puede mostrar):\n${lista(m.producto)}`);
+  if (m.puede_filmar) L.push(`Puede filmar: ${m.puede_filmar}`);
+  return `<materia_prima>\n${L.join("\n") || "(sin datos)"}\n</materia_prima>`;
+};
 
-// El selector recibe solo la premisa de cada concepto: sin "porque" ni "familia",
-// para que no lo influya la defensa que cada concepto hace de sí mismo.
-const buildSelectorMessage = (ctx, idea, pozo, conceptos) =>
-  `${contextoBlock(ctx)}
-<idea_del_usuario>
+const obvioBlock = (obvio = [], previas = []) =>
+  `<obvio>\n${obvio.length ? lista(obvio) : "(nada)"}\n</obvio>\n<ya_propuestas>\n${
+    previas.length ? lista(previas) : "(nada)"
+  }\n</ya_propuestas>`;
+
+const buildEntenderMessage = (ctx, idea, materiaPrevia, lastPlan) =>
+  `<conocimiento_virax>
+${CONOCIMIENTO_VIRAX}
+</conocimiento_virax>
+${contextoBlock(ctx)}
+${materiaPrevia ? materiaBlock(materiaPrevia).replace("materia_prima>", "materia_prima_previa>").replace("</materia_prima>", "</materia_prima_previa>") : "<materia_prima_previa>(nada)</materia_prima_previa>"}
+<ultima_idea_entregada>${lastPlan ? `${lastPlan.titulo ?? ""} — ${lastPlan.idea_principal ?? ""}` : "(ninguna)"}</ultima_idea_entregada>
+<mensaje_del_usuario>
 ${idea}
-</idea_del_usuario>
-${pozo?.length ? `<pozo_obvio>\n${JSON.stringify(pozo)}\n</pozo_obvio>\n` : ""}<conceptos>
+</mensaje_del_usuario>`;
+
+const buildGenerarMessage = (ctx, idea, materia, obvio, previas) =>
+  `${contextoBlock(ctx)}
+${materiaBlock(materia)}
+${obvioBlock(obvio, previas)}
+<pedido_del_usuario>
+${idea}
+</pedido_del_usuario>`;
+
+// El editor recibe la premisa de cada concepto, sin la "defensa" ni la tipicidad.
+const buildElegirMessage = (ctx, idea, materia, obvio, previas, conceptos) =>
+  `${contextoBlock(ctx)}
+${materiaBlock(materia)}
+${obvioBlock(obvio, previas)}
+<pedido_del_usuario>
+${idea}
+</pedido_del_usuario>
+<conceptos>
 ${JSON.stringify(
     conceptos.map((c) => ({
       id: c.id,
+      hecho_usado: c.hecho_usado,
+      mecanismo: c.mecanismo,
       primer_segundo: c.primer_segundo,
       pregunta_del_espectador: c.pregunta_del_espectador,
       resolucion: c.resolucion,
@@ -287,22 +433,31 @@ ${JSON.stringify(
   )}
 </conceptos>`;
 
-const buildPlanMessageNuevo = (ctx, idea, concepto) =>
+const buildPlanConceptoMessage = (ctx, materia, concepto) =>
   `${contextoBlock(ctx)}
-<idea_del_usuario>
-${idea}
-</idea_del_usuario>
-<concepto_elegido>
+${materiaBlock(materia)}
+<concepto>
 ${JSON.stringify(concepto)}
-</concepto_elegido>`;
+</concepto>`;
 
-const buildPlanMessageRefinar = (ctx, idea, lastPlan) =>
+const compactPlan = (p) =>
+  JSON.stringify({
+    titulo: p.titulo,
+    idea_principal: p.idea_principal,
+    mecanismo: p.mecanismo,
+    hook: p.hook,
+    ejecucion: p.ejecucion,
+    publicacion: p.publicacion,
+  });
+
+const buildPlanCambioMessage = (ctx, materia, lastPlan, cambio) =>
   `${contextoBlock(ctx)}
+${materiaBlock(materia)}
 <plan_anterior>
 ${compactPlan(lastPlan)}
 </plan_anterior>
 <cambio_pedido>
-${idea}
+${cambio}
 </cambio_pedido>`;
 
 // ═════════════════════════════════════════════════════════════
@@ -310,35 +465,13 @@ ${idea}
 // ═════════════════════════════════════════════════════════════
 const parseJson = (raw) => {
   if (!raw || typeof raw !== "string") return null;
-
   const s = raw.replace(/```(?:json)?/gi, "").trim();
-
-  try {
-    return JSON.parse(s);
-  } catch {
-    /* sigue */
-  }
-
+  try { return JSON.parse(s); } catch { /* sigue */ }
   const a = s.indexOf("{");
   const b = s.lastIndexOf("}");
   if (a !== -1 && b > a) {
-    try {
-      return JSON.parse(s.slice(a, b + 1));
-    } catch {
-      /* sigue */
-    }
+    try { return JSON.parse(s.slice(a, b + 1)); } catch { /* sigue */ }
   }
-
-  const c = s.indexOf("[");
-  const d = s.lastIndexOf("]");
-  if (c !== -1 && d > c) {
-    try {
-      return JSON.parse(s.slice(c, d + 1));
-    } catch {
-      /* sigue */
-    }
-  }
-
   return null;
 };
 
@@ -352,98 +485,145 @@ const formatError = (rawText = "") => {
 const asObject = (rawText, label) => {
   const json = parseJson(rawText);
   const o = Array.isArray(json) ? json[0] : json;
-
   if (!o || typeof o !== "object") {
     console.warn(`[idea:${label}] sin JSON en la respuesta:`, String(rawText).slice(0, 600));
     throw formatError(rawText);
   }
-
   return o;
+};
+
+const INTENCIONES = new Set(["nueva", "otra", "cambio", "consulta"]);
+
+const parseEntender = (rawText) => {
+  const o = asObject(rawText, "entender");
+  const m = o.materia_prima ?? {};
+  const intencion = INTENCIONES.has(str(o.intencion)) ? str(o.intencion) : "nueva";
+  return {
+    intencion,
+    respuesta: str(o.respuesta),
+    materia_prima: {
+      que_es: str(m.que_es),
+      para_quien: str(m.para_quien),
+      quien_esta_detras: str(m.quien_esta_detras),
+      verdades: arr(m.verdades ?? m.hechos).map(str).filter(Boolean),
+      producto: arr(m.producto).map(str).filter(Boolean),
+      puede_filmar: str(m.puede_filmar),
+    },
+    faltantes: arr(o.faltantes).map(str).filter(Boolean),
+    mensaje: str(o.mensaje),
+    preguntas: arr(o.preguntas)
+      .map((p) => ({
+        etiqueta: str(p?.etiqueta),
+        pregunta: str(p?.pregunta),
+        opciones: arr(p?.opciones).map(str).filter(Boolean).slice(0, 4),
+      }))
+      .filter((p) => p.pregunta)
+      .slice(0, 2),
+    categorias_obvias: arr(o.categorias_obvias).map(str).filter(Boolean).slice(0, 8),
+  };
 };
 
 const parseGeneracion = (rawText) => {
   const o = asObject(rawText, "generar");
-
-  const conceptos = (Array.isArray(o.conceptos) ? o.conceptos : [])
+  const conceptos = arr(o.conceptos)
     .map((c) => ({
+      hecho_usado: str(c?.hecho_usado),
+      mecanismo: str(c?.mecanismo),
       primer_segundo: str(c?.primer_segundo),
-      familia: str(c?.familia),
       pregunta_del_espectador: str(c?.pregunta_del_espectador),
       resolucion: str(c?.resolucion),
-      porque: str(c?.porque),
+      mensaje_al_compartir: str(c?.mensaje_al_compartir),
+      tipicidad: Number.isFinite(Number(c?.tipicidad)) ? Number(c.tipicidad) : 0.5,
     }))
     .filter((c) => c.primer_segundo && c.resolucion);
-
-  const pozo_obvio = (Array.isArray(o.pozo_obvio) ? o.pozo_obvio : [])
-    .map(str)
-    .filter(Boolean);
 
   if (!conceptos.length) {
     console.warn("[idea:generar] sin conceptos:", String(rawText).slice(0, 600));
     throw formatError(rawText);
   }
-
-  return { conceptos, pozo_obvio, lectura: str(o.lectura_de_las_instrucciones) };
+  return { conceptos };
 };
 
-const parseSeleccion = (rawText, idsValidos) => {
-  const o = asObject(rawText, "seleccionar");
+const NIVELES = new Set(["alto", "medio", "bajo"]);
 
-  const ranking = (Array.isArray(o.ranking) ? o.ranking : [])
-    .map((r) => ({
-      id: str(r?.id),
-      probabilidad: Number(r?.probabilidad) || 0,
-      confianza: str(r?.confianza),
-      por_que_funciona: str(r?.por_que_funciona),
-      por_que_podria_fallar: str(r?.por_que_podria_fallar),
-      comparable: str(r?.comparable),
-    }))
-    .filter((r) => idsValidos.has(r.id));
+const parsePlanCampos = (o) => {
+  const ejecucion = arr(o.ejecucion)
+    .map((e) =>
+      typeof e === "string"
+        ? { momento: "", descripcion: e.trim(), dice: "", texto: "" }
+        : {
+            momento: str(e?.momento),
+            descripcion: str(e?.descripcion),
+            dice: str(e?.dice),
+            texto: str(e?.texto),
+          }
+    )
+    .filter((e) => e.descripcion || e.dice)
+    .slice(0, MAX_PASOS);
 
-  if (!ranking.length) {
-    console.warn("[idea:seleccionar] ranking vacío:", String(rawText).slice(0, 600));
-    throw formatError(rawText);
-  }
+  const idea_principal = str(o.idea_principal);
+  if (!idea_principal || !ejecucion.length) return null;
 
-  const elegido = idsValidos.has(str(o.elegido)) ? str(o.elegido) : ranking[0].id;
-
-  const descartados = (Array.isArray(o.descartados_destacados) ? o.descartados_destacados : [])
-    .map((d) => ({ id: str(d?.id), motivo: str(d?.motivo) }))
-    .filter((d) => idsValidos.has(d.id) && d.motivo);
+  const h = o.hook ?? {};
+  const pub = o.publicacion ?? {};
+  const an = o.analisis ?? {};
+  const ver = o.veredicto ?? {};
+  const nivel = str(ver.nivel).toLowerCase();
 
   return {
-    ranking,
-    elegido,
-    por_que_este_y_no_otros: str(o.por_que_este_y_no_otros),
-    descartados_destacados: descartados,
-    lectura: str(o.lectura_de_las_instrucciones),
+    titulo: str(o.titulo),
+    idea_principal,
+    mecanismo: str(o.mecanismo),
+    hook: { visual: str(h.visual), frase: str(h.frase), texto_en_pantalla: str(h.texto_en_pantalla) },
+    ejecucion,
+    publicacion: {
+      caption: str(pub.caption),
+      comentario_fijado: str(pub.comentario_fijado),
+      comentarios: str(pub.comentarios),
+      parte_2: str(pub.parte_2),
+    },
+    mensaje_al_compartir: str(o.mensaje_al_compartir),
+    analisis: {
+      por_que_detiene_scroll: str(an.por_que_detiene_scroll),
+      por_que_alguien_haria_scroll: str(an.por_que_alguien_haria_scroll),
+      momento_mas_fuerte: str(an.momento_mas_fuerte),
+      momento_mas_debil: str(an.momento_mas_debil),
+    },
+    veredicto: str(ver.razon) || NIVELES.has(nivel)
+      ? { nivel: NIVELES.has(nivel) ? nivel : "medio", razon: str(ver.razon) }
+      : null,
+    riesgo: str(o.riesgo),
+    supuestos: arr(o.supuestos).map(str).filter(Boolean),
+    pregunta_seguimiento: str(o.pregunta_seguimiento),
   };
 };
 
 const parsePlan = (rawText) => {
   const o = asObject(rawText, "plan");
-
-  const ejecucion = (Array.isArray(o.ejecucion) ? o.ejecucion : [])
-    .map((e) =>
-      typeof e === "string"
-        ? { momento: "", descripcion: e.trim() }
-        : { momento: str(e?.momento), descripcion: str(e?.descripcion) }
-    )
-    .filter((e) => e.descripcion)
-    .slice(0, MAX_PASOS);
-
-  const idea_principal = str(o.idea_principal);
-
-  if (!idea_principal || !ejecucion.length) {
+  const plan = parsePlanCampos(o);
+  if (!plan) {
     console.warn("[idea:plan] JSON incompleto:", String(rawText).slice(0, 600));
     throw formatError(rawText);
   }
+  return plan;
+};
 
+const parseEleccion = (rawText, idsValidos) => {
+  const o = asObject(rawText, "elegir");
+  const plan = parsePlanCampos(o);
+  if (!plan) {
+    console.warn("[idea:elegir] JSON incompleto:", String(rawText).slice(0, 600));
+    throw formatError(rawText);
+  }
+  const elegido = str(o.elegido);
   return {
-    titulo: str(o.titulo),
-    idea_principal,
-    ejecucion,
-    lectura: str(o.lectura_de_las_instrucciones),
+    plan,
+    elegido: idsValidos.has(elegido) ? elegido : null,
+    por_que_este: str(o.por_que_este),
+    alternativas: arr(o.alternativas)
+      .map((a) => ({ id: str(a?.id), titulo: str(a?.titulo) }))
+      .filter((a) => idsValidos.has(a.id) && a.id !== elegido)
+      .slice(0, 2),
   };
 };
 
@@ -485,17 +665,10 @@ const callGeminiStream = async (supabase, body, { onThinking, signal } = {}) => 
 
   const handleLine = (line) => {
     if (!line.startsWith("data:")) return;
-
     const payload = line.slice(5).trim();
     if (!payload || payload === "[DONE]") return;
-
     let chunk;
-
-    try {
-      chunk = JSON.parse(payload);
-    } catch {
-      return;
-    }
+    try { chunk = JSON.parse(payload); } catch { return; }
 
     if (chunk.type === "thinking" && chunk.text) {
       onThinking?.(chunk.text);
@@ -515,18 +688,14 @@ const callGeminiStream = async (supabase, body, { onThinking, signal } = {}) => 
 
   while (true) {
     const { done, value } = await reader.read();
-
     if (done) break;
-
     buf += decoder.decode(value, { stream: true });
     const lines = buf.split("\n");
     buf = lines.pop() ?? "";
-
     for (const line of lines) handleLine(line.replace(/\r$/, ""));
   }
 
   buf += decoder.decode();
-
   if (buf.trim()) handleLine(buf.replace(/\r$/, ""));
 
   if (text.trim().length < MIN_CHARS_RESPUESTA) {
@@ -542,27 +711,14 @@ const callGeminiStream = async (supabase, body, { onThinking, signal } = {}) => 
 // Una etapa = una llamada con reintentos + parseo. Cada intento queda registrado
 // en `diag` con el prompt exacto, el pensamiento y la salida cruda.
 const runStage = async ({
-  supabase,
-  model,
-  system,
-  userMessage,
-  temperature,
-  stage,
-  label,
-  parse,
-  trace,
-  diag,
-  signal,
-  onThinking,
+  supabase, model, system, userMessage, thinkingLevel, stage, label, parse,
+  trace, diag, signal, onThinking,
 }) => {
   let lastErr = null;
 
   for (let intento = 0; intento < MAX_INTENTOS; intento++) {
     const recordatorio =
-      intento > 0
-        ? "\n\nRECORDATORIO: respondé SOLO con el objeto JSON, sin texto adicional ni bloques de código."
-        : "";
-
+      intento > 0 ? "\n\nRECORDATORIO: respondé SOLO con el objeto JSON, sin texto adicional ni bloques de código." : "";
     const userMsg = userMessage + recordatorio;
     let pensamiento = "";
     let r = null;
@@ -573,7 +729,7 @@ const runStage = async ({
       diag.push({
         etapa: label ?? stage,
         intento: intento + 1,
-        temperatura: temperature ?? null,
+        thinkingLevel: intento > 0 ? "low" : thinkingLevel,
         ms: Date.now() - t0,
         tokens: r?.tokens ?? err?.tokens ?? 0,
         system,
@@ -589,10 +745,10 @@ const runStage = async ({
         supabase,
         {
           ...CFG,
-          ...(intento > 0 ? { thinkingLevel: "low" } : {}),
+          thinkingLevel: intento > 0 ? "low" : thinkingLevel,
           useSearch: false,
           ...(JSON_MODE ? { responseMimeType: "application/json" } : {}),
-          ...(temperature != null ? { temperature } : {}),
+          temperature: TEMPERATURA,
           model,
           ...(SYSTEM_SEPARATE ? { systemInstruction: system } : {}),
           text: (SYSTEM_SEPARATE ? "" : `${system}\n\n`) + userMsg,
@@ -606,21 +762,15 @@ const runStage = async ({
         }
       );
 
-      trace.push({
-        stage: intento === 0 ? stage : `${stage}_retry`,
-        tokens: r.tokens,
-        usedSearch: r.usedSearch,
-      });
-
+      trace.push({ stage: intento === 0 ? stage : `${stage}_retry`, tokens: r.tokens, ms: Date.now() - t0 });
       const parsed = parse(r.text);
       registrar(null);
       return parsed;
     } catch (e) {
-      trace.push({ stage: `${stage}_fail`, tokens: e.tokens ?? 0 });
+      trace.push({ stage: `${stage}_fail`, tokens: e.tokens ?? 0, ms: Date.now() - t0 });
       registrar(e);
       lastErr = e;
       console.warn(`[idea:${stage}] intento ${intento + 1} falló:`, e?.message);
-
       if (isAbort(e) || !e.retryable) break;
       await sleep(700 * (intento + 1));
     }
@@ -634,89 +784,58 @@ const runStage = async ({
 // ═════════════════════════════════════════════════════════════
 const bloque = (t) => "```\n" + (t || "(vacío)") + "\n```";
 
-const conceptoLinea = (c) =>
-  `**${c.id}** — 1er segundo: ${c.primer_segundo}\n  Pregunta: ${c.pregunta_del_espectador}\n  Resolución: ${c.resolucion}` +
-  (c.familia ? `\n  Familia: ${c.familia}` : "") +
-  (c.porque ? `\n  Por qué (según el generador): ${c.porque}` : "");
-
 const diagnosticoMarkdown = (d) => {
   const L = [];
-
   L.push("# Diagnóstico de la idea");
   L.push(`- Fecha: ${d.fecha}`);
   L.push(`- Modo: ${d.modo}`);
-  L.push(`- Modelo: ${d.config.model ?? "(no indicado)"}`);
-  L.push(`- Pozo obvio: ${d.config.usarPozo ? "ACTIVADO" : "apagado (generación libre)"}`);
-  L.push(
-    `- Temperaturas: generar ${d.config.temperaturas.generar}, seleccionar ${d.config.temperaturas.seleccionar}, plan ${d.config.temperaturas.plan}`
-  );
-  L.push(`- Idea del usuario: ${d.idea}`);
+  L.push(`- Modelo: ${d.model ?? "(no indicado)"}`);
+  L.push(`- Pedido: ${d.idea}`);
 
-  if (d.lecturasGenerador.length) {
-    L.push("\n## 1. Cómo dice el generador que leyó las instrucciones");
-    d.lecturasGenerador.forEach((t, i) => L.push(`Corrida ${i + 1}: ${t || "(sin respuesta)"}`));
+  if (d.entender) {
+    L.push("\n## 0. Entender");
+    L.push(`Intención: ${d.entender.intencion}`);
+    L.push(`Materia prima: ${JSON.stringify(d.entender.materia_prima)}`);
+    if (d.entender.preguntas.length) L.push(`Preguntas: ${JSON.stringify(d.entender.preguntas)}`);
+    L.push(`Obvio: ${d.entender.categorias_obvias.join(" | ")}`);
   }
 
-  if (d.pozo.length) {
-    L.push("\n## Pozo obvio generado");
-    d.pozo.forEach((p) => L.push(`- ${p}`));
+  if (d.lentes.length) {
+    L.push("\n## 1. Lentes sorteadas");
+    d.lentes.forEach((l, i) => L.push(`${i + 1}. ${l.mirada} | ${l.restriccion}\n${lista(l.mecanismos)}`));
   }
 
   if (d.conceptos.length) {
-    L.push(`\n## 2. Conceptos generados (${d.conceptos.length})`);
-    d.conceptos.forEach((c) => L.push(conceptoLinea(c)));
-  }
-
-  if (d.seleccion) {
-    const s = d.seleccion;
-    L.push("\n## 3. Selección");
-    L.push(`Elegido: ${s.elegido}`);
-    L.push(`Por qué este y no otros: ${s.por_que_este_y_no_otros || "(sin respuesta)"}`);
-    L.push("\nRanking:");
-    s.ranking.forEach((r, i) =>
+    L.push(`\n## 2. Conceptos (${d.conceptos.length})`);
+    d.conceptos.forEach((c) =>
       L.push(
-        `${i + 1}. ${r.id} — ${r.probabilidad}% (confianza ${r.confianza})\n   Funciona: ${r.por_que_funciona}\n   Podría fallar: ${r.por_que_podria_fallar}\n   Comparable: ${r.comparable}`
+        `**${c.id}** [tip ${c.tipicidad}] ${c.mecanismo}\n  Hecho: ${c.hecho_usado}\n  1er segundo: ${c.primer_segundo}\n  Pregunta: ${c.pregunta_del_espectador}\n  Resolución: ${c.resolucion}\n  Al compartir: ${c.mensaje_al_compartir}`
       )
     );
-    if (s.descartados_destacados.length) {
-      L.push("\nDescartados destacados:");
-      s.descartados_destacados.forEach((x) => L.push(`- ${x.id}: ${x.motivo}`));
-    }
-    L.push(`\nCómo dice el selector que leyó las instrucciones: ${s.lectura || "(sin respuesta)"}`);
   }
 
-  if (d.lecturaPlan) {
-    L.push("\n## 4. Plan");
-    L.push(`Cómo dice el planificador que leyó las instrucciones: ${d.lecturaPlan}`);
+  if (d.eleccion) {
+    L.push("\n## 3. Elección");
+    L.push(`Elegido: ${d.eleccion.elegido} — ${d.eleccion.por_que_este}`);
+    L.push(`Alternativas: ${d.eleccion.alternativas.map((a) => `${a.id} ${a.titulo}`).join(" | ")}`);
   }
 
-  L.push("\n## 5. Llamadas al modelo (prompt exacto, pensamiento y salida cruda)");
-  const sistemasVistos = new Set();
-
+  L.push("\n## 4. Llamadas al modelo");
+  const vistos = new Set();
   d.llamadas.forEach((l, i) => {
-    L.push(
-      `\n### ${i + 1}. ${l.etapa} — intento ${l.intento}, ${l.ms} ms, ${l.tokens} tokens, temperatura ${l.temperatura ?? "por defecto"}`
-    );
+    L.push(`\n### ${i + 1}. ${l.etapa} — intento ${l.intento}, ${l.ms} ms, ${l.tokens} tokens, thinking ${l.thinkingLevel}`);
     if (l.error) L.push(`ERROR: ${l.error}`);
-
     L.push("Pensamiento del modelo:");
-    L.push(
-      l.pensamiento
-        ? bloque(l.pensamiento)
-        : "(vacío: el proxy no envió pensamiento, o el modelo no lo expuso)"
-    );
-
+    L.push(l.pensamiento ? bloque(l.pensamiento) : "(vacío)");
     L.push("Salida cruda:");
     L.push(bloque(l.salida_cruda));
-
-    if (sistemasVistos.has(l.system)) {
+    if (vistos.has(l.system)) {
       L.push("Prompt del sistema: igual a uno ya listado arriba.");
     } else {
-      sistemasVistos.add(l.system);
+      vistos.add(l.system);
       L.push("Prompt del sistema:");
       L.push(bloque(l.system));
     }
-
     L.push("Mensaje de usuario:");
     L.push(bloque(l.userMessage));
   });
@@ -724,36 +843,12 @@ const diagnosticoMarkdown = (d) => {
   return L.join("\n");
 };
 
-const construirDiagnostico = (estado, llamadas, { model, idea }) => {
-  const d = {
-    fecha: new Date().toISOString(),
-    modo: estado.modo,
-    idea,
-    config: {
-      model,
-      usarPozo: estado.usarPozo,
-      temperaturas: TEMP,
-      genParalelo: GEN_PARALLEL,
-      conceptosPorLlamada: CONCEPTOS_POR_LLAMADA,
-    },
-    pozo: estado.pozo,
-    conceptos: estado.conceptos,
-    lecturasGenerador: estado.lecturasGen,
-    seleccion: estado.seleccion,
-    lecturaPlan: estado.lecturaPlan,
-    llamadas,
-  };
-
-  d.markdown = diagnosticoMarkdown(d);
-  return d;
-};
-
 const publicarDiagnostico = (d) => {
   try {
+    d.markdown = diagnosticoMarkdown(d);
     console.groupCollapsed(`[idea] diagnóstico (${d.llamadas.length} llamadas)`);
     console.log(d.markdown);
     console.groupEnd();
-
     if (typeof window !== "undefined") window.__ultimoDiagnostico = d;
   } catch {
     /* el diagnóstico nunca debe romper el pipeline */
@@ -763,184 +858,319 @@ const publicarDiagnostico = (d) => {
 // ═════════════════════════════════════════════════════════════
 // PIPELINE
 // ═════════════════════════════════════════════════════════════
+const sortearLentes = (n) => {
+  const mecs = shuffle(MECANISMOS);
+  const miradas = shuffle(MIRADAS);
+  const restricciones = shuffle(RESTRICCIONES);
+  return Array.from({ length: n }, (_, i) => ({
+    mirada: miradas[i % miradas.length],
+    mecanismos: mecs.slice(i * MECANISMOS_POR_LENTE, (i + 1) * MECANISMOS_POR_LENTE),
+    restriccion: restricciones[i % restricciones.length],
+  }));
+};
+
+// Espera a que terminen todas, o a que terminen `minimo` y pase la gracia.
+// Devuelve el estado de cada tarea (null = cortada por tiempo).
+const esperarConGracia = (tareas, { minimo, graciaMs, alCortar }) =>
+  new Promise((resolve) => {
+    const res = new Array(tareas.length).fill(null);
+    let terminadas = 0;
+    let bien = 0;
+    let timer = null;
+    let listo = false;
+    const fin = () => {
+      if (listo) return;
+      listo = true;
+      clearTimeout(timer);
+      alCortar?.(res);
+      resolve(res);
+    };
+    tareas.forEach((t, i) =>
+      t
+        .then(
+          (value) => { res[i] = { status: "fulfilled", value }; bien++; },
+          (reason) => { res[i] = { status: "rejected", reason }; }
+        )
+        .finally(() => {
+          terminadas++;
+          if (terminadas === tareas.length) fin();
+          // Gracia cuando terminaron `minimo` (bien o mal) y hay al menos una que sirve.
+          else if (terminadas >= minimo && bien >= 1 && !timer) timer = setTimeout(fin, graciaMs);
+        })
+    );
+  });
+
+// Une la materia prima nueva con la que ya se había juntado en la conversación.
+const unirMateria = (previa, nueva) => {
+  if (!previa) return nueva;
+  if (!nueva) return previa;
+  const pick = (k) => nueva[k] || previa[k] || "";
+  return {
+    que_es: pick("que_es"),
+    para_quien: pick("para_quien"),
+    quien_esta_detras: pick("quien_esta_detras"),
+    verdades: [...new Set([...(previa.verdades ?? []), ...(nueva.verdades ?? [])])].slice(0, 12),
+    producto: [...new Set([...(previa.producto ?? []), ...(nueva.producto ?? [])])].slice(0, 10),
+    puede_filmar: pick("puede_filmar"),
+  };
+};
+
+/**
+ * @param {object} o
+ * @param {object} o.supabase
+ * @param {string} o.model
+ * @param {string} o.idea           último mensaje del usuario
+ * @param {Array}  o.history        [{ role: 'user'|'bot', text }]
+ * @param {string} o.platform       "tiktok" | "reels" | "shorts"
+ * @param {object} o.lastPlan       último plan entregado (con .contexto)
+ * @param {number} o.questionsAsked rondas de preguntas ya hechas en este chat
+ * @param {Array}  o.ideasPrevias   títulos de las ideas ya entregadas en este chat
+ * @param {object} o.concepto       si viene, se planifica directo (alternativa elegida)
+ * @param {object} o.contextoPrevio .contexto del último mensaje que lo tenga (plan o preguntas)
+ * @param {Function} o.onStage      (texto) => void, para mostrar en qué etapa está
+ */
 export const runIdeaPipeline = async ({
   supabase,
   model,
   idea,
   history = [],
-  platform = "tiktok", // id ("tiktok" | "reels" | "shorts") o texto libre
-  duracionS = 30,
+  platform = "tiktok",
+  duracionS = 45,
   lastPlan = null,
   businessContext: businessContextRaw = null,
-  // "auto": refina si hay plan anterior, si no genera desde cero.
-  // "nueva": ignora el plan anterior y genera conceptos nuevos.
-  // "refinar": aplica `idea` como cambio sobre `lastPlan`.
-  modo = "auto",
-  // Permite comparar generación libre vs. con pozo sin tocar el archivo.
-  usarPozo = USAR_POZO,
+  questionsAsked = 0,
+  ideasPrevias = [],
+  concepto = null,
+  contextoPrevio = null,
   onThinking = null,
+  onStage = null,
   signal = null,
 }) => {
   const trace = [];
   const llamadas = DIAG ? [] : null;
   const total = () => trace.reduce((s, t) => s + (t.tokens || 0), 0);
+  const etapa = (t) => { try { onStage?.(t); } catch { /* UI opcional */ } };
 
-  const refinar = modo === "refinar" || (modo === "auto" && !!lastPlan);
-
-  const estado = {
-    modo: refinar && lastPlan ? "refinar" : "nueva",
-    usarPozo,
-    pozo: [],
-    conceptos: [],
-    lecturasGen: [],
-    seleccion: null,
-    lecturaPlan: "",
-  };
-
+  const plataformaId = PLATFORM_LABELS[platform] ? platform : "tiktok";
   const ctx = {
     platform: PLATFORM_LABELS[platform] ?? platform,
     duracionS,
     businessContext: formatBusinessContext(businessContextRaw),
     history,
   };
+  const common = { supabase, model, trace, diag: llamadas, signal };
+  // Materia prima ya juntada en el chat (de un plan o de una ronda de preguntas).
+  const prev = contextoPrevio ?? lastPlan?.contexto ?? null;
 
-  const common = { supabase, model, trace, diag: llamadas, signal, onThinking };
+  const d = {
+    fecha: new Date().toISOString(),
+    modo: "nueva",
+    model,
+    idea,
+    entender: null,
+    lentes: [],
+    conceptos: [],
+    eleccion: null,
+    llamadas,
+  };
+  const cerrar = () => (DIAG ? (publicarDiagnostico(d), d) : null);
 
-  const cerrarDiagnostico = () => {
-    if (!DIAG) return null;
-    const d = construirDiagnostico(estado, llamadas, { model, idea });
-    publicarDiagnostico(d);
-    return d;
+  const contextoDe = (materia, obvio, extraPrevias = []) => ({
+    materia_prima: materia,
+    categorias_obvias: obvio,
+    ideas_previas: [...new Set([...ideasPrevias, ...extraPrevias].filter(Boolean))].slice(-12),
+  });
+
+  const planDirecto = async (userMessage, materia, obvio) => {
+    etapa("Armando el plan");
+    const plan = await runStage({
+      ...common,
+      onThinking,
+      system: buildPlanPrompt({ plataformaId }),
+      userMessage,
+      thinkingLevel: THINKING.plan,
+      stage: "plan",
+      parse: parsePlan,
+    });
+    return {
+      tipo: "plan",
+      ...plan,
+      alternativas: [],
+      contexto: contextoDe(materia, obvio, [plan.titulo]),
+    };
   };
 
   try {
-    // ── Refinar: una sola llamada sobre el plan existente ──
-    if (refinar && lastPlan) {
-      const base = await runStage({
-        ...common,
-        system: PLAN_PROMPT,
-        userMessage: buildPlanMessageRefinar(ctx, idea, lastPlan),
-        temperature: TEMP.plan,
-        stage: "plan",
-        parse: parsePlan,
-      });
+    // ── Atajo: el usuario eligió una alternativa ──
+    if (concepto) {
+      d.modo = "desarrollar";
+      const materia = prev?.materia_prima ?? null;
+      const plan = await planDirecto(
+        buildPlanConceptoMessage(ctx, materia, concepto),
+        materia,
+        prev?.categorias_obvias ?? []
+      );
+      return { plan, tokens: total(), trace, diagnostico: cerrar() };
+    }
 
-      estado.lecturaPlan = base.lectura;
+    // ── 0. Entender ──
+    etapa("Entendiendo tu idea");
+    const ent = await runStage({
+      ...common,
+      onThinking,
+      system: buildEntenderPrompt({ puedePreguntar: questionsAsked < MAX_RONDAS_DE_PREGUNTAS }),
+      userMessage: buildEntenderMessage(ctx, idea, prev?.materia_prima, lastPlan),
+      thinkingLevel: THINKING.entender,
+      stage: "entender",
+      parse: parseEntender,
+    });
+    d.entender = ent;
+    d.modo = ent.intencion;
 
+    const materia = unirMateria(prev?.materia_prima, ent.materia_prima);
+    const obvio = ent.categorias_obvias.length ? ent.categorias_obvias : prev?.categorias_obvias ?? [];
+
+    if (ent.intencion === "consulta" && ent.respuesta) {
       return {
-        plan: armarPlan(base),
+        plan: {
+          tipo: "pregunta",
+          consulta: true,
+          mensaje: ent.respuesta,
+          // Conserva lo juntado (y el pedido que esperaba respuestas, si lo había).
+          contexto: { ...contextoDe(materia, obvio), ...(prev?.pedido_pendiente ? { pedido_pendiente: prev.pedido_pendiente } : {}) },
+        },
         tokens: total(),
         trace,
-        diagnostico: cerrarDiagnostico(),
+        diagnostico: cerrar(),
       };
     }
 
-    // ── 1. Generar (en paralelo) ──
-    const genMessage = buildGeneratorMessage(ctx, idea);
-    const genSystem = usarPozo ? GENERATOR_CON_POZO : GENERATOR_LIBRE;
+    // Un cambio sobre el plan anterior se aplica directo: nunca termina en preguntas.
+    if (ent.intencion === "cambio" && lastPlan) {
+      const plan = await planDirecto(buildPlanCambioMessage(ctx, materia, lastPlan, idea), materia, obvio);
+      return { plan, tokens: total(), trace, diagnostico: cerrar() };
+    }
 
-    const runs = await Promise.allSettled(
-      Array.from({ length: GEN_PARALLEL }, (_, i) =>
+    // Se pregunta solo si falta lo indispensable: qué es, o alguna verdad específica.
+    const faltaLoIndispensable = !materia?.que_es || !(materia?.verdades?.length > 0);
+    if (ent.preguntas.length && faltaLoIndispensable && questionsAsked < MAX_RONDAS_DE_PREGUNTAS) {
+      return {
+        plan: {
+          tipo: "pregunta",
+          mensaje: ent.mensaje || "Para que la idea sea tuya y no le sirva a cualquiera, necesito un par de datos:",
+          preguntas: ent.preguntas,
+          // El pedido queda guardado: la respuesta (chips o "saltar") no lo repite.
+          contexto: { ...contextoDe(materia, obvio), pedido_pendiente: idea },
+        },
+        tokens: total(),
+        trace,
+        diagnostico: cerrar(),
+      };
+    }
+
+    // Si se venía de una ronda de preguntas, el pedido real es el original + lo que respondió.
+    const pedido = prev?.pedido_pendiente
+      ? `${prev.pedido_pendiente}\n\nDespués, el usuario agregó: ${idea}`
+      : idea;
+
+    // ── 1. Generar desde 3 lentes ──
+    const previas = [
+      ...ideasPrevias,
+      ...(ent.intencion === "otra" && lastPlan ? [lastPlan.titulo, lastPlan.idea_principal] : []),
+    ].filter(Boolean);
+
+    const lentes = sortearLentes(GEN_PARALLEL);
+    d.lentes = lentes;
+    const genMessage = buildGenerarMessage(ctx, pedido, materia, obvio, previas);
+
+    etapa(`Escribiendo ${GEN_PARALLEL * CONCEPTOS_POR_LLAMADA} ideas desde ${GEN_PARALLEL} ángulos`);
+    // Cada lente con su propio AbortController (encadenado al del chat) para poder cortarla.
+    const ctrls = lentes.map(() => new AbortController());
+    const cortarTodo = () => ctrls.forEach((c) => c.abort());
+    signal?.addEventListener?.("abort", cortarTodo, { once: true });
+
+    const runs = (await esperarConGracia(
+      lentes.map((lente, i) =>
         runStage({
           ...common,
-          system: genSystem,
+          signal: ctrls[i].signal,
+          // Solo se transmite el pensamiento de una lente: si no, se mezclan los textos.
+          onThinking: i === 0 ? onThinking : null,
+          system: buildGenerarPrompt({ lente, plataformaId }),
           userMessage: genMessage,
-          temperature: TEMP.generar,
+          thinkingLevel: THINKING.generar,
           stage: "generar",
           label: `generar #${i + 1}`,
           parse: parseGeneracion,
         })
-      )
-    );
+      ),
+      {
+        minimo: GEN_MINIMO,
+        graciaMs: GEN_GRACIA_MS,
+        alCortar: (res) => res.forEach((r, i) => { if (!r) ctrls[i].abort(); }),
+      }
+    )).filter(Boolean);
+    signal?.removeEventListener?.("abort", cortarTodo);
 
     const ok = runs.filter((r) => r.status === "fulfilled").map((r) => r.value);
-
     if (!ok.length) {
       const motivo = runs.find((r) => r.status === "rejected")?.reason;
       throw motivo ?? new Error("La IA no pudo generar conceptos. Probá de nuevo.");
     }
 
-    estado.pozo = usarPozo ? [...new Set(ok.flatMap((r) => r.pozo_obvio))] : [];
-    estado.lecturasGen = ok.map((r) => r.lectura);
-    estado.conceptos = ok
-      .flatMap((r) => r.conceptos)
-      .map((c, i) => ({ id: `c${i + 1}`, ...c }));
+    // Se descartan los más típicos y se mezcla el orden (sesgo de posición del editor).
+    const todos = ok.flatMap((r) => r.conceptos);
+    const conceptos = shuffle(
+      [...todos].sort((a, b) => a.tipicidad - b.tipicidad).slice(0, MAX_CONCEPTOS_AL_EDITOR)
+    ).map((c, i) => ({ id: `c${i + 1}`, ...c }));
+    d.conceptos = conceptos;
+    const porId = new Map(conceptos.map((c) => [c.id, c]));
 
-    const porId = new Map(estado.conceptos.map((c) => [c.id, c]));
-
-    // ── 2. Seleccionar ──
-    const seleccion = await runStage({
+    // ── 2. Elegir + plan ──
+    etapa("Eligiendo la que nadie más podría hacer");
+    const eleccion = await runStage({
       ...common,
-      system: buildSelectorPrompt(usarPozo),
-      userMessage: buildSelectorMessage(ctx, idea, estado.pozo, estado.conceptos),
-      temperature: TEMP.seleccionar,
-      stage: "seleccionar",
-      parse: (raw) => parseSeleccion(raw, new Set(porId.keys())),
+      onThinking,
+      system: buildElegirPrompt({ plataformaId }),
+      userMessage: buildElegirMessage(ctx, pedido, materia, obvio, previas, conceptos),
+      thinkingLevel: THINKING.elegir,
+      stage: "elegir",
+      parse: (raw) => parseEleccion(raw, new Set(porId.keys())),
     });
+    d.eleccion = eleccion;
 
-    estado.seleccion = seleccion;
-
-    const elegido = porId.get(seleccion.elegido);
-    const estimacion = seleccion.ranking.find((r) => r.id === seleccion.elegido);
-
-    // ── 3. Planificar ──
-    const base = await runStage({
-      ...common,
-      system: PLAN_PROMPT,
-      userMessage: buildPlanMessageNuevo(ctx, idea, {
-        primer_segundo: elegido.primer_segundo,
-        pregunta_del_espectador: elegido.pregunta_del_espectador,
-        resolucion: elegido.resolucion,
-      }),
-      temperature: TEMP.plan,
-      stage: "plan",
-      parse: parsePlan,
-    });
-
-    estado.lecturaPlan = base.lectura;
-
-    const alternativas = seleccion.ranking
-      .filter((r) => r.id !== seleccion.elegido)
-      .map((r) => porId.get(r.id))
-      .filter(Boolean)
-      .map((c) => ({
-        primer_segundo: c.primer_segundo,
-        pregunta_del_espectador: c.pregunta_del_espectador,
-        resolucion: c.resolucion,
-      }));
+    const alternativas = eleccion.alternativas
+      .map((a) => {
+        const c = porId.get(a.id);
+        return c
+          ? {
+              titulo: a.titulo || c.mecanismo,
+              concepto: {
+                hecho_usado: c.hecho_usado,
+                mecanismo: c.mecanismo,
+                primer_segundo: c.primer_segundo,
+                pregunta_del_espectador: c.pregunta_del_espectador,
+                resolucion: c.resolucion,
+              },
+            }
+          : null;
+      })
+      .filter(Boolean);
 
     return {
-      plan: armarPlan(base, {
-        estimacion: estimacion
-          ? { probabilidad: estimacion.probabilidad, confianza: estimacion.confianza }
-          : null,
+      plan: {
+        tipo: "plan",
+        ...eleccion.plan,
         alternativas,
-      }),
+        contexto: contextoDe(materia, obvio, [eleccion.plan.titulo]),
+      },
       tokens: total(),
       trace,
-      diagnostico: cerrarDiagnostico(),
+      diagnostico: cerrar(),
     };
   } catch (e) {
     e.tokens = total();
-    // Aun si falla, el diagnóstico parcial muestra hasta dónde llegó.
-    try {
-      e.diagnostico = cerrarDiagnostico();
-    } catch {
-      /* ignorar */
-    }
+    try { e.diagnostico = cerrar(); } catch { /* ignorar */ }
     throw e;
   }
 };
-
-// Adapta al formato que espera ChatScreen. `estimacion` y `alternativas` son
-// campos extra: la UI puede ignorarlos.
-const armarPlan = (base, extra = {}) => ({
-  tipo: "plan",
-  titulo: base.titulo,
-  idea_principal: base.idea_principal,
-  ejecucion: base.ejecucion,
-  analisis: null,
-  veredicto: null,
-  pregunta_seguimiento: "",
-  ...extra,
-});

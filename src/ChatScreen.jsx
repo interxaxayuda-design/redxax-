@@ -80,7 +80,7 @@ const normalizePlan = (raw) => {
               momento: pick(e, ['momento', 'tiempo']),
               descripcion: pick(e, ['descripcion', 'descripción', 'accion', 'acción']),
             })
-      .filter((e) => e.descripcion);
+      .filter((e) => e.descripcion || e.dice || e.texto);
   }
 
   if (typeof plan.veredicto === 'string') plan.veredicto = { razon: plan.veredicto };
@@ -91,6 +91,9 @@ const normalizePlan = (raw) => {
     };
   }
 
+  if (!Array.isArray(plan.preguntas)) plan.preguntas = [];
+  if (!Array.isArray(plan.alternativas)) plan.alternativas = [];
+  if (!Array.isArray(plan.supuestos)) plan.supuestos = [];
   const hasPlanBody = Boolean(plan.idea_principal) || plan.ejecucion?.length > 0;
   if (plan.tipo === 'pregunta' || !hasPlanBody) {
     plan.tipo = 'pregunta';
@@ -105,34 +108,54 @@ const isRenderable = (p) => Boolean(p && (p.mensaje || p.idea_principal || p.eje
 
 const planToText = (p) => {
   if (!p) return '';
-  if (p.tipo === 'pregunta') return p.mensaje ?? '';
+  if (p.tipo === 'pregunta') {
+    const qs = (p.preguntas ?? []).map((q) => `- ${q.pregunta}${q.opciones?.length ? ` (${q.opciones.join(' / ')})` : ''}`);
+    return [p.mensaje ?? '', ...qs].filter(Boolean).join('\n');
+  }
   const L = [];
   if (p.titulo) L.push(p.titulo, '');
-  if (p.tipo_hook) L.push(`Hook elegido: ${p.tipo_hook}`, '');
+  if (p.idea_principal) L.push('IDEA', p.idea_principal, '');
+  if (p.hook && (p.hook.visual || p.hook.frase || p.hook.texto_en_pantalla)) {
+    L.push('PRIMER SEGUNDO');
+    if (p.hook.visual) L.push(`Se ve: ${p.hook.visual}`);
+    if (p.hook.frase) L.push(`Se dice: "${p.hook.frase}"`);
+    if (p.hook.texto_en_pantalla) L.push(`Texto en pantalla: ${p.hook.texto_en_pantalla}`);
+    L.push('');
+  }
+  if (p.ejecucion?.length) {
+    L.push('GUION');
+    p.ejecucion.forEach((e, i) => {
+      L.push(`${i + 1}. [${e.momento ?? ''}] ${e.descripcion ?? ''}`);
+      if (e.dice) L.push(`   Dice: "${e.dice}"`);
+      if (e.texto) L.push(`   Texto: ${e.texto}`);
+    });
+    L.push('');
+  }
+  const pub = p.publicacion;
+  if (pub && (pub.caption || pub.comentario_fijado || pub.comentarios || pub.parte_2)) {
+    L.push('PUBLICACIÓN');
+    if (pub.caption) L.push(`Caption: ${pub.caption}`);
+    if (pub.comentario_fijado) L.push(`Comentario fijado: ${pub.comentario_fijado}`);
+    if (pub.comentarios) L.push(`Comentarios: ${pub.comentarios}`);
+    if (pub.parte_2) L.push(`Parte 2: ${pub.parte_2}`);
+    L.push('');
+  }
   if (p.veredicto) {
     L.push(`Potencial ${p.veredicto.nivel ?? ''}${p.veredicto.razon ? `: ${p.veredicto.razon}` : ''}`.trim(), '');
   }
-  if (p.idea_principal) L.push('IDEA', p.idea_principal, '');
-  if (p.ejecucion?.length) {
-    L.push('EJECUCIÓN');
-    p.ejecucion.forEach((e, i) => L.push(`${i + 1}. [${e.momento ?? ''}] ${e.descripcion ?? ''}`));
-    L.push('');
-  }
-  if (p.analisis) {
-    L.push('ANÁLISIS');
-    if (p.analisis.por_que_detiene_scroll) L.push(`Por qué detiene el scroll: ${p.analisis.por_que_detiene_scroll}`);
-    if (p.analisis.por_que_alguien_haria_scroll) L.push(`Por qué alguien haría scroll: ${p.analisis.por_que_alguien_haria_scroll}`);
-    if (p.analisis.momento_mas_fuerte) L.push(`Momento más fuerte: ${p.analisis.momento_mas_fuerte}`);
-    if (p.analisis.momento_mas_debil) L.push(`Momento más débil: ${p.analisis.momento_mas_debil}`);
+  if (p.supuestos?.length) {
+    L.push('COMPLETAR ANTES DE GRABAR');
+    p.supuestos.forEach((x) => L.push(`- ${x}`));
   }
   return L.join('\n').trim();
 };
 
-// Resumen corto de cada mensaje para el historial que viaja al modelo (incluye el tipo de hook).
+// Resumen corto de cada mensaje para el historial que viaja al modelo.
 const historyText = (m) => {
   if (m.role !== 'bot') return m.text;
   if (m.plan?.tipo === 'plan') {
-    return `(Plan entregado: ${m.plan.titulo ?? 'sin título'}${m.plan.tipo_hook ? `; hook: ${m.plan.tipo_hook}` : ''})`;
+    const p = m.plan;
+    return `(Idea entregada: "${p.titulo ?? 'sin título'}" — ${p.idea_principal ?? ''}${p.hook?.frase ? ` Hook: "${p.hook.frase}"` : ''})`;
   }
   return m.plan ? planToText(m.plan) : m.text;
 };
@@ -358,6 +381,48 @@ background:rgba(52,211,153,.1);border:1px solid rgba(52,211,153,.28);color:#6ee7
 .vx-cp:hover{background:rgba(255,255,255,.07);border-color:var(--line-2);color:var(--ink)}
 .vx-cp.ok{color:#6ee7b7;border-color:rgba(52,211,153,.3)}
 
+/* Hook, guion y publicación */
+.vx-hk .q{margin:0 0 10px;font-size:19px;line-height:1.35;font-weight:600;letter-spacing:-.02em;color:#fff}
+.ts{display:flex;align-items:baseline;gap:8px;margin:6px 0 0;font-size:13.5px;color:#e4e4e7}
+.ts span{flex:none;font-size:9.5px;letter-spacing:.14em;padding:2px 6px;border-radius:6px;background:rgba(251,191,36,.12);color:#fcd34d}
+.vx-hk .vi{margin:10px 0 0;font-size:13.5px;color:var(--mut);line-height:1.6}
+.vx-mo .say{margin:6px 0 0;padding-left:10px;border-left:2px solid rgba(168,85,247,.4);color:#e9d5ff;font-style:italic}
+.vx-pub .row{position:relative;padding:13px 16px}.vx-pub .row+.row{border-top:1px solid var(--line)}
+.vx-pub small{display:block;font-size:11.5px;color:var(--dim);margin-bottom:4px}
+.vx-pub p{margin:0;font-size:14px;color:#e4e4e7;line-height:1.6;white-space:pre-wrap}
+.vx-pub .vx-cp{margin-top:10px;height:30px;font-size:12px}
+.vx-sup{padding:12px 14px;border-radius:16px;background:rgba(251,191,36,.05);border:1px dashed rgba(251,191,36,.3)}
+.vx-sup small{font-size:10px;letter-spacing:.14em;color:#fcd34d}
+.vx-sup ul{margin:6px 0 0;padding-left:18px;font-size:13.5px;color:#e4e4e7;line-height:1.6}
+.vx-alts{display:flex;flex-direction:column;gap:8px;margin-top:6px}
+.vx-alts>small{font-size:10px;letter-spacing:.14em;color:var(--dim)}
+.vx-alts .alt{display:flex;align-items:center;gap:12px;padding:12px 12px 12px 16px;border-radius:18px;background:rgba(255,255,255,.025);border:1px solid var(--line)}
+.vx-alts .tx{flex:1;min-width:0}
+.vx-alts b{display:block;font-size:14px;font-weight:600;color:#fff}
+.vx-alts .tx span{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;color:var(--dim);margin-top:2px;line-height:1.45}
+.vx-alts button{flex:none;display:inline-flex;align-items:center;gap:6px;height:34px;padding:0 14px;border-radius:999px;border:1px solid rgba(52,211,153,.3);background:rgba(16,185,129,.08);color:#a7f3d0;font-size:12.5px;font-weight:600;transition:all .2s}
+.vx-alts button:hover:not(:disabled){background:#34d399;color:#022c22;border-color:#34d399}
+.vx-alts button:disabled{opacity:.4;cursor:default}
+
+/* Preguntas */
+.vx-q{display:flex;flex-direction:column;gap:16px}
+.vx-q .vx-txt{margin:3px 0 0}
+.vx-qi>p{display:flex;gap:10px;margin:0 0 10px;font-size:15px;font-weight:500;color:#fff;line-height:1.45}
+.vx-qi>p span{flex:none;width:20px;height:20px;border-radius:7px;display:grid;place-items:center;font-size:10.5px;margin-top:1px;background:rgba(52,211,153,.12);color:#6ee7b7}
+.vx-opts{display:flex;flex-wrap:wrap;gap:8px;padding-left:30px}
+.vx-opts button{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 14px;border-radius:999px;font-size:13.5px;font-weight:500;color:var(--mut);
+background:rgba(255,255,255,.03);border:1px solid var(--line-2);transition:all .2s var(--ease)}
+.vx-opts button:hover:not(:disabled){border-color:rgba(255,255,255,.22);color:var(--ink)}
+.vx-opts button[aria-pressed="true"]{background:rgba(16,185,129,.14);border-color:rgba(52,211,153,.55);color:#d1fae5;box-shadow:0 0 0 3px rgba(16,185,129,.08)}
+.vx-opts button:disabled{cursor:default}
+.vx-qa{display:flex;flex-wrap:wrap;gap:8px;padding-left:30px}
+.vx-qsend{display:inline-flex;align-items:center;gap:6px;height:38px;padding:0 16px;border:0;border-radius:999px;font-size:13.5px;font-weight:600;color:#022c22;
+background:linear-gradient(180deg,#4ade9f,#10b981);box-shadow:inset 0 1px 0 rgba(255,255,255,.45)}
+.vx-qsend:disabled{background:rgba(255,255,255,.06);color:var(--faint);box-shadow:none;cursor:default}
+.vx-qskip{height:38px;padding:0 14px;border:0;border-radius:999px;background:none;color:var(--dim);font-size:13px}
+.vx-qskip:hover{color:var(--ink);background:rgba(255,255,255,.05)}
+.vx-qhint{margin:-6px 0 0;padding-left:30px;font-size:12px;color:var(--faint)}
+
 /* Compositor */
 .vx-dock{position:relative;z-index:2;padding:0 12px;padding-bottom:max(12px,env(safe-area-inset-bottom,0px))}
 .vx-dock::before{content:'';position:absolute;left:0;right:0;bottom:100%;height:36px;pointer-events:none;background:linear-gradient(180deg,transparent,var(--bg))}
@@ -432,9 +497,10 @@ function CopyBtn({ text, label }) {
   );
 }
 
-// Pensamiento real de Gemini en streaming; barras + "Pensando…" mientras no llega nada.
-function Thinking({ text, logo }) {
+// Pensamiento real de Gemini en streaming + la etapa en la que va el pipeline.
+function Thinking({ text, logo, stage }) {
   const visible = text.length > MAX_THINKING_VISIBLE ? '…' + text.slice(-MAX_THINKING_VISIBLE) : text;
+  const label = stage ? `${stage}…` : 'Pensando…';
   return (
     <div className="vx-b">
       <Avatar logo={logo} />
@@ -443,14 +509,58 @@ function Thinking({ text, logo }) {
           <div className="vx-think vx-in">
             <header>
               <span className="vx-dots"><span className="w"><i /><i /><i /></span></span>
-              <span className="vx-shim vx-mono">RAZONANDO</span>
+              <span className="vx-shim">{label}</span>
             </header>
             <p>{visible}</p>
           </div>
         ) : (
-          <div className="vx-dots"><span className="w"><i /><i /><i /></span><span className="vx-shim">Pensando…</span></div>
+          <div className="vx-dots"><span className="w"><i /><i /><i /></span><span className="vx-shim">{label}</span></div>
         )}
       </div>
+    </div>
+  );
+}
+
+// Preguntas con opciones tocables. Solo la última tarjeta acepta respuestas.
+function QuestionCard({ plan, active, onAnswer, onSkip }) {
+  const [sel, setSel] = useState({});
+  const qs = plan.preguntas ?? [];
+  const elegidas = qs.map((q, i) => (sel[i] ? `${q.etiqueta || q.pregunta}: ${sel[i]}` : null)).filter(Boolean);
+
+  return (
+    <div className="vx-q vx-in">
+      {plan.mensaje && <p className="vx-txt">{plan.mensaje}</p>}
+      {qs.map((q, i) => (
+        <div className="vx-qi" key={i}>
+          <p><span className="vx-mono">{i + 1}</span>{q.pregunta}</p>
+          {q.opciones?.length > 0 && (
+            <div className="vx-opts">
+              {q.opciones.map((o, j) => (
+                <button
+                  key={`${j}-${o}`}
+                  type="button"
+                  aria-pressed={sel[i] === o}
+                  disabled={!active}
+                  onClick={() => setSel((s) => ({ ...s, [i]: s[i] === o ? undefined : o }))}
+                >
+                  {sel[i] === o && <Check size={13} strokeWidth={3} />}{o}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ))}
+      {active && (
+        <>
+          <div className="vx-qa">
+            <button className="vx-qsend" disabled={!elegidas.length} onClick={() => onAnswer(elegidas.join('. '))}>
+              Responder <ArrowUp size={15} strokeWidth={2.5} />
+            </button>
+            <button className="vx-qskip" onClick={onSkip}>Saltar y darme una idea</button>
+          </div>
+          <p className="vx-qhint">O respondé con tus palabras abajo: cuanto más concreto, mejor la idea.</p>
+        </>
+      )}
     </div>
   );
 }
@@ -461,14 +571,19 @@ const LEVELS = {
   alto:  { n: 3, color: 'var(--ok)' },
 };
 
-function PlanCard({ plan }) {
-  const { veredicto, idea_principal, ejecucion, analisis, tipo_hook } = plan;
+function PlanCard({ plan, canAct, onDevelop }) {
+  const { veredicto, idea_principal, ejecucion, analisis, hook, publicacion: pub } = plan;
   const level = LEVELS[String(veredicto?.nivel ?? '').toLowerCase()] ?? LEVELS.medio;
+  const chip = plan.mecanismo || plan.tipo_hook;
+  const hasHook = hook && (hook.visual || hook.frase || hook.texto_en_pantalla);
+  const hasPub = pub && (pub.caption || pub.comentario_fijado || pub.comentarios || pub.parte_2);
   const rows = [
-    ['Por qué detiene el scroll', analisis?.por_que_detiene_scroll, 'var(--ok)'],
-    ['Por qué alguien haría scroll', analisis?.por_que_alguien_haria_scroll, 'var(--bad)'],
+    ['Por qué frena el scroll', analisis?.por_que_detiene_scroll, 'var(--ok)'],
+    ['Por qué alguien deslizaría', analisis?.por_que_alguien_haria_scroll, 'var(--bad)'],
     ['Momento más fuerte', analisis?.momento_mas_fuerte, 'var(--ok)'],
     ['Momento más débil', analisis?.momento_mas_debil, 'var(--warn)'],
+    ['Lo que escribirían al mandarlo', plan.mensaje_al_compartir ? `"${plan.mensaje_al_compartir}"` : '', '#c084fc'],
+    ['Riesgo', plan.riesgo, 'var(--bad)'],
   ].filter((r) => r[1]);
   let k = 1;
   const nx = () => step(k++);
@@ -476,6 +591,71 @@ function PlanCard({ plan }) {
   return (
     <div className="vx-plan">
       {plan.titulo && <h3 className="vx-in" style={nx()}>{plan.titulo}</h3>}
+
+      {idea_principal && (
+        <div className="vx-card vx-in" style={nx()}>
+          <div className="vx-ch">
+            <span className="vx-lbl vx-mono">Idea</span>
+            {chip && <span className="vx-chip"><Sparkles size={11} /> {chip}</span>}
+          </div>
+          <div className="vx-pad">{idea_principal}</div>
+        </div>
+      )}
+
+      {hasHook && (
+        <div className="vx-card vx-hk vx-in" style={nx()}>
+          <div className="vx-ch"><span className="vx-lbl vx-mono">Primer segundo</span></div>
+          <div className="vx-pad">
+            {hook.frase && <p className="q">"{hook.frase}"</p>}
+            {hook.texto_en_pantalla && <p className="ts"><span className="vx-mono">TEXTO</span>{hook.texto_en_pantalla}</p>}
+            {hook.visual && <p className="vi">{hook.visual}</p>}
+          </div>
+        </div>
+      )}
+
+      {ejecucion?.length > 0 && (
+        <div className="vx-card vx-in" style={nx()}>
+          <div className="vx-ch">
+            <span className="vx-lbl vx-mono">Guion</span>
+            <span className="vx-lbl vx-mono">{ejecucion.length} {ejecucion.length === 1 ? 'momento' : 'momentos'}</span>
+          </div>
+          <div className="vx-tl">
+            {ejecucion.map((e, i) => (
+              <div className="vx-mo" key={i}>
+                <div className="rail"><span className="dot vx-mono">{i + 1}</span></div>
+                <div className="body">
+                  {e.momento && <span className="t vx-mono">{e.momento}</span>}
+                  {e.descripcion && <p>{e.descripcion}</p>}
+                  {e.dice && <p className="say">"{e.dice}"</p>}
+                  {e.texto && <p className="ts"><span className="vx-mono">TEXTO</span>{e.texto}</p>}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {hasPub && (
+        <div className="vx-card vx-pub vx-in" style={nx()}>
+          <div className="vx-ch"><span className="vx-lbl vx-mono">Publicación</span></div>
+          {pub.caption && (
+            <div className="row">
+              <small>Caption</small>
+              <p>{pub.caption}</p>
+              <CopyBtn label="Copiar" text={pub.caption} />
+            </div>
+          )}
+          {pub.comentario_fijado && (
+            <div className="row">
+              <small>Comentario fijado</small>
+              <p>{pub.comentario_fijado}</p>
+              <CopyBtn label="Copiar" text={pub.comentario_fijado} />
+            </div>
+          )}
+          {pub.comentarios && <div className="row"><small>Cómo usar los comentarios</small><p>{pub.comentarios}</p></div>}
+          {pub.parte_2 && <div className="row"><small>Parte 2</small><p>{pub.parte_2}</p></div>}
+        </div>
+      )}
 
       {veredicto && (
         <div className="vx-card vx-ver vx-in" style={{ ...nx(), '--lv': level.color }}>
@@ -492,36 +672,6 @@ function PlanCard({ plan }) {
         </div>
       )}
 
-      {idea_principal && (
-        <div className="vx-card vx-in" style={nx()}>
-          <div className="vx-ch">
-            <span className="vx-lbl vx-mono">Idea</span>
-            {tipo_hook && <span className="vx-chip"><Sparkles size={11} /> {tipo_hook}</span>}
-          </div>
-          <div className="vx-pad">{idea_principal}</div>
-        </div>
-      )}
-
-      {ejecucion?.length > 0 && (
-        <div className="vx-card vx-in" style={nx()}>
-          <div className="vx-ch">
-            <span className="vx-lbl vx-mono">Ejecución</span>
-            <span className="vx-lbl vx-mono">{ejecucion.length} {ejecucion.length === 1 ? 'momento' : 'momentos'}</span>
-          </div>
-          <div className="vx-tl">
-            {ejecucion.map((e, i) => (
-              <div className="vx-mo" key={i}>
-                <div className="rail"><span className="dot vx-mono">{i + 1}</span></div>
-                <div className="body">
-                  {e.momento && <span className="t vx-mono">{e.momento}</span>}
-                  <p>{e.descripcion}</p>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {rows.length > 0 && (
         <div className="vx-card vx-in" style={nx()}>
           <div className="vx-ch"><span className="vx-lbl vx-mono">Análisis</span></div>
@@ -533,12 +683,36 @@ function PlanCard({ plan }) {
         </div>
       )}
 
+      {plan.supuestos?.length > 0 && (
+        <div className="vx-sup vx-in" style={nx()}>
+          <small className="vx-mono">COMPLETÁ ANTES DE GRABAR</small>
+          <ul>{plan.supuestos.map((x, j) => <li key={j}>{x}</li>)}</ul>
+        </div>
+      )}
+
       {plan.pregunta_seguimiento && <p className="vx-fq vx-in" style={nx()}>{plan.pregunta_seguimiento}</p>}
 
       <div className="vx-acts vx-in" style={nx()}>
         <CopyBtn label="Copiar plan" text={planToText(plan)} />
-        {idea_principal && <CopyBtn label="Copiar idea" text={idea_principal} />}
+        {hook?.frase && <CopyBtn label="Copiar hook" text={hook.frase} />}
       </div>
+
+      {plan.alternativas?.length > 0 && (
+        <div className="vx-alts vx-in" style={nx()}>
+          <small className="vx-mono">OTRAS IDEAS PARA LO MISMO</small>
+          {plan.alternativas.map((alt, i) => (
+            <div className="alt" key={i}>
+              <div className="tx">
+                <b>{alt.titulo}</b>
+                {alt.concepto?.primer_segundo && <span>{alt.concepto.primer_segundo}</span>}
+              </div>
+              <button disabled={!canAct} onClick={() => onDevelop?.(alt)}>
+                Desarrollar <ArrowRight size={14} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -595,8 +769,11 @@ export default function ChatScreen({
   const [tokensUsed,   setTokensUsed]   = useState(0);
   const [showIntro,    setShowIntro]    = useState(() => !readIntroSeen());
   const [thinkingText, setThinkingText] = useState('');
+  const [stage,        setStage]        = useState('');
 
   const limitReached = tokensUsed >= SESSION_TOKEN_LIMIT;
+  // Último mensaje "vivo": un error al final no bloquea las preguntas de arriba (se pueden reintentar).
+  const lastLive = messages.findLastIndex((m) => !m.isError);
   const tokenPct     = Math.min(100, Math.round((tokensUsed / SESSION_TOKEN_LIMIT) * 100));
   const listRef      = useRef(null);
   const taRef        = useRef(null);
@@ -618,6 +795,7 @@ export default function ChatScreen({
     setTokensUsed(0);
     setInput('');
     setThinkingText('');
+    setStage('');
     setLoading(false);
   };
 
@@ -635,8 +813,11 @@ export default function ChatScreen({
     ta.style.height = `${Math.min(ta.scrollHeight, 160)}px`;
   }, [input]);
 
-  const send = async () => {
-    const content = input.trim();
+  // override: { text, concepto } para responder con chips o desarrollar una alternativa
+  // sin tocar lo que el usuario esté escribiendo en el cuadro.
+  const send = async (override = null) => {
+    const fromBox = !override;
+    const content = (override?.text ?? input).trim();
     if (!content || loading || limitReached || sendingRef.current) return;
     sendingRef.current = true;
     dictation.stop();
@@ -654,8 +835,9 @@ export default function ChatScreen({
     const prevMessages = messages;
     const next = [...prevMessages, { role: 'user', text: content }];
     setMessages(next);
-    setInput('');
+    if (fromBox) setInput('');
     setThinkingText('');
+    setStage('');
     setLoading(true);
 
     try {
@@ -665,9 +847,12 @@ export default function ChatScreen({
         .map((m) => ({ role: m.role, text: historyText(m) }));
 
       const lastPlan = [...prevMessages].reverse().find((m) => m.plan?.tipo === 'plan')?.plan ?? null;
+      // Materia prima juntada hasta ahora (de un plan o de una ronda de preguntas)
+      const contextoPrevio = [...prevMessages].reverse().find((m) => m.plan?.contexto)?.plan.contexto ?? null;
 
-      // Las preguntas se cuentan sobre TODO el chat (el historial recortado las perdía)
-      const questionsAsked = prevMessages.filter((m) => m.plan?.tipo === 'pregunta').length;
+      // Rondas de preguntas sobre TODO el chat (el historial recortado las perdía)
+      const questionsAsked = prevMessages.filter((m) => m.plan?.preguntas?.length > 0).length;
+      const ideasPrevias = prevMessages.filter((m) => m.plan?.tipo === 'plan').map((m) => m.plan.titulo).filter(Boolean);
 
       const out = await runIdeaPipeline({
         supabase,
@@ -679,7 +864,13 @@ export default function ChatScreen({
         businessContext,
         trendContext:    null,
         questionsAsked,
+        ideasPrevias,
+        contextoPrevio,
+        concepto:        override?.concepto ?? null,
         signal:          ctrl.signal,
+        onStage: (t) => {
+          if (chatIdRef.current === myChat) { setStage(t); setThinkingText(''); }
+        },
         onThinking: (chunk) => {
           if (chatIdRef.current === myChat) setThinkingText((prev) => prev + chunk);
         },
@@ -698,17 +889,19 @@ export default function ChatScreen({
       }
 
       setThinkingText('');
+      setStage('');
       setMessages([...next, { role: 'bot', plan: parsed, text: parsed.mensaje ?? '' }]);
     } catch (err) {
       if (err?.name === 'AbortError' || chatIdRef.current !== myChat) return;
       console.error('ChatScreen error:', err);
       if (err.tokens) setTokensUsed((t) => t + err.tokens);
       setThinkingText('');
-      setInput(content); // el texto vuelve al cuadro; el mensaje fallido sale de la lista para no duplicarse
+      setStage('');
+      if (fromBox) setInput(content); // el texto vuelve al cuadro; el mensaje fallido sale de la lista para no duplicarse
       try { onSendError?.(err); } catch (e) { console.error('onSendError error:', e); }
       setMessages([
         ...prevMessages,
-        { role: 'bot', text: `${friendlyError(err)} Tu mensaje quedó en el cuadro para reenviarlo.`, isError: true },
+        { role: 'bot', text: fromBox ? `${friendlyError(err)} Tu mensaje quedó en el cuadro para reenviarlo.` : `${friendlyError(err)} Tocá de nuevo para reintentar.`, isError: true },
       ]);
     } finally {
       if (chatIdRef.current === myChat) {
@@ -717,6 +910,10 @@ export default function ChatScreen({
       }
     }
   };
+
+  const answerQuestions = (text) => send({ text });
+  const skipQuestions = () => send({ text: 'Saltá las preguntas y dame la idea con lo que hay. Marcá lo que tengas que suponer.' });
+  const developAlt = (alt) => send({ text: `Quiero desarrollar esta: "${alt.titulo}"`, concepto: alt.concepto });
 
   const pickSuggestion = (text) => {
     setInput(text);
@@ -794,12 +991,17 @@ export default function ChatScreen({
           {messages.map((m, i) => {
             if (m.role === 'user') return <div key={i} className="vx-u vx-in">{m.text}</div>;
             const isPlan = Boolean(m.plan?.idea_principal || m.plan?.ejecucion?.length);
+            const isQuestion = m.plan?.preguntas?.length > 0;
+            const isLast = i === lastLive;
+            const canAct = !loading && !limitReached;
             return (
               <div key={i} className="vx-b">
                 <Avatar logo={userIcon} />
                 <div className="vx-bc">
                   {isPlan ? (
-                    <PlanCard plan={m.plan} />
+                    <PlanCard plan={m.plan} canAct={canAct} onDevelop={developAlt} />
+                  ) : isQuestion ? (
+                    <QuestionCard plan={m.plan} active={isLast && canAct} onAnswer={answerQuestions} onSkip={skipQuestions} />
                   ) : m.isError ? (
                     <div className="vx-err vx-in"><AlertCircle size={17} style={{ flex: 'none', marginTop: 2 }} /><span>{m.text}</span></div>
                   ) : (
@@ -810,7 +1012,7 @@ export default function ChatScreen({
             );
           })}
 
-          {loading && <Thinking text={thinkingText} logo={userIcon} />}
+          {loading && <Thinking text={thinkingText} logo={userIcon} stage={stage} />}
         </div>
       </div>
 
@@ -853,7 +1055,7 @@ export default function ChatScreen({
                   {dictation.listening ? <Square size={15} fill="currentColor" /> : <Mic size={19} />}
                 </button>
               )}
-              <button className="vx-send" onClick={send} disabled={loading || !input.trim()} aria-label="Enviar">
+              <button className="vx-send" onClick={() => send()} disabled={loading || !input.trim()} aria-label="Enviar">
                 <ArrowUp size={19} strokeWidth={2.5} />
               </button>
             </div>
